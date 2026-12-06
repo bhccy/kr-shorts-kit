@@ -1,0 +1,293 @@
+# kr-shorts-kit
+
+[![CI](https://github.com/bhccy/kr-shorts-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/bhccy/kr-shorts-kit/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+한국어 쇼츠·릴스 영상을 **대본 JSON + 이미지 폴더**만으로 뽑아내는 파이프라인 CLI입니다.
+`edge-tts` 한국어 내레이션, 깨지지 않는 자막(이모지 필터 + 어절 단위 줄바꿈), 클립별 안정적인
+페이드 전환, 13% 볼륨의 BGM 자동 루프·믹싱을 한 줄 명령으로 처리합니다.
+
+```bash
+kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp3
+```
+
+- 9:16 (1080×1920) — YouTube Shorts · Instagram Reels · TikTok
+- 4:5 (1080×1350) — Instagram 피드 영상
+
+---
+
+## 왜 이게 필요한가
+
+쇼츠를 매일 만들다 보면 같은 곳에서 계속 깨집니다.
+
+| 실제로 깨지는 지점 | 이 패키지의 처리 |
+| --- | --- |
+| 이모지·특수문자가 자막에서 `□` 네모로 나옴 | `strip_unsupported_chars()` — 한글 폰트가 확실히 그릴 수 있는 문자만 남김 |
+| 글자 수로 잘라서 `다.` 한 글자만 다음 줄에 남음 | `wrap_korean_lines()` — 어절 단위 줄바꿈 + 외톨이 줄 재배치 |
+| `xfade`가 클립 한 프레임 차이에도 실패 | 클립별 `fade in/out` + concat demuxer (재인코딩 없는 결합) |
+| 문장마다 앞뒤 무음이 길어 템포가 늘어짐 | ffmpeg `silenceremove` + 150ms 패딩 |
+| BGM이 내레이션을 덮거나 갑자기 끊김 | 13% 볼륨 + 자동 루프 + 1.5s/2s 페이드 인·아웃 |
+
+## 주요 기능
+
+- **대본 하나로 영상 완성** — `script.json`의 장면마다 이미지·자막·배지·길이를 지정
+- **한국어 TTS** — `edge-tts` (`ko-KR-SunHiNeural` 기본, `--rate=-7%`로 차분하게), 재시도 포함
+- **자막 자동 생성** — Pillow로 투명 PNG 오버레이(스크림·외곽선·배지)를 만들어 ffmpeg로 합성
+- **두 가지 프리셋** — 9:16 / 4:5, 어떤 비율의 이미지든 `scale`+`crop`으로 꽉 차게
+- **드라이런** — 네트워크·ffmpeg 없이 `--dry-run`으로 장면·길이·누락 파일만 확인
+- **CI 검증** — Python 3.10/3.11/3.12 매트릭스에서 51개 테스트 (`pytest`)
+
+## 설치
+
+```bash
+git clone https://github.com/bhccy/kr-shorts-kit.git
+cd kr-shorts-kit
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+```
+
+> 아직 PyPI에는 배포하지 않았습니다. 위처럼 소스에서 설치해 주세요.
+
+**요구사항**
+
+- Python 3.10 이상
+- ffmpeg — `imageio-ffmpeg`가 바이너리를 함께 설치하므로 따로 설치할 필요는 없습니다.
+  시스템 ffmpeg를 쓰고 싶으면 `KR_SHORTS_FFMPEG=/usr/bin/ffmpeg`로 지정하세요.
+- 한글 폰트 — 자막 PNG를 그릴 때 필요합니다. 없으면 자막이 네모로 나옵니다.
+  - Ubuntu/Debian: `sudo apt-get install fonts-nanum`
+  - macOS: `brew install --cask font-nanum-gothic`
+  - Windows: 맑은 고딕이 기본 설치되어 있습니다.
+
+설치 상태는 아래 명령으로 확인합니다.
+
+```bash
+kr-shorts check-font
+# kr-shorts 0.1.0 (Python 3.12.4)
+# ffmpeg : /.../imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2
+# font   : /usr/share/fonts/truetype/nanum/NanumGothic.ttf
+# overlay: OK
+# ratios : 9:16 (1080x1920), 4:5 (1080x1350)
+```
+
+## 빠른 시작
+
+1) 대본을 씁니다 (`examples/sample_script.json` 참고).
+
+```json
+{
+  "title": "우리 동네 가을 산책 코스",
+  "ratio": "9:16",
+  "voice": "ko-KR-SunHiNeural",
+  "rate": "-7%",
+  "bgm_volume": 0.13,
+  "scenes": [
+    {
+      "id": "01",
+      "text": "주말에 걸을 만한 우리 동네 산책 코스, 세 곳만 골라 봤습니다.",
+      "badge": "주말 산책",
+      "image": "images/01.jpg",
+      "duration": 3.4
+    },
+    {
+      "id": "02",
+      "text": "첫 번째는 물길을 따라 이어지는 완만한 길입니다.",
+      "image": "images/02.jpg"
+    }
+  ]
+}
+```
+
+2) 이미지를 같은 폴더 기준 상대 경로에 둡니다 (`images/01.jpg`, … · 1080×1920 권장).
+
+3) 계획만 먼저 확인하고,
+
+```bash
+kr-shorts build examples/sample_script.json --dry-run
+```
+
+4) 실제로 렌더링합니다.
+
+```bash
+kr-shorts build examples/sample_script.json -o out.mp4 --bgm bgm.mp3
+```
+
+```
+[tts] 1/5 01: 주말에 걸을 만한 우리 동네 산책 코스...
+[clip] 1/5
+...
+done: out.mp4  (1080x1920, 18.3s, 5 scenes)
+```
+
+## CLI
+
+```text
+kr-shorts build <script.json> [options]
+kr-shorts check-font [--font PATH] [--json]
+kr-shorts --version
+```
+
+| 옵션 | 설명 |
+| --- | --- |
+| `-o, --output PATH` | 출력 mp4 (기본: `output/<제목>_9x16.mp4`) |
+| `--ratio {9:16,4:5}` | 캔버스 프리셋 (대본 값보다 우선) |
+| `--bgm PATH` | 배경음악. 자동 루프 + 페이드 인/아웃 |
+| `--bgm-volume 0-1` | BGM 볼륨 (기본 `0.13`) |
+| `--voice NAME` | edge-tts 목소리 (기본 `ko-KR-SunHiNeural`) |
+| `--rate "+0%"/"-7%"` | 말 속도 (기본 `-7%`) |
+| `--fps N` | 프레임 레이트 (기본 30) |
+| `--fade SEC` | 클립당 페이드 길이 (기본 0.4) |
+| `--dry-run` | TTS·ffmpeg 없이 계획만 JSON으로 출력 |
+| `--audio-dir DIR` | 이미 만든 내레이션 재사용 (`<장면 id>.mp3/.wav`) |
+| `--no-subtitles` | 자막 오버레이를 굽지 않음 (원본 이미지로만) |
+| `--no-trim` | 무음 트리밍 생략 |
+| `--font PATH` | 자막용 한글 폰트 지정 |
+| `--keep-audio DIR` | 생성된 TTS·오버레이 PNG 보관 |
+| `--keep-temp` | 중간 클립 보관 (디버깅) |
+| `-q, --quiet` | 결과 경로만 출력 |
+
+종료 코드: `0` 성공 · `2` 대본/인자 오류 · `3` 내레이션(TTS) 실패 · `4` 렌더 실패.
+
+## `script.json` 스키마
+
+**최상위**
+
+| 키 | 타입 | 기본값 | 설명 |
+| --- | --- | --- | --- |
+| `title` | string | `""` | 영상 제목. 기본 출력 파일명에 사용 |
+| `ratio` | `"9:16"` \| `"4:5"` | `"9:16"` | 캔버스 비율 |
+| `voice` | string | `ko-KR-SunHiNeural` | edge-tts 목소리 |
+| `rate` | string | `-7%` | 말 속도 |
+| `bgm` | string | 없음 | 배경음악 경로 |
+| `bgm_volume` | number | `0.13` | BGM 볼륨 |
+| `fps` | number | `30` | 프레임 레이트 |
+| `fade` | number | `0.4` | 클립 페이드 초 |
+| `tail_pad` | number | `0.35` | 내레이션 뒤 여유(초) |
+| `scenes` | 배열 | **필수** | 장면 목록 (1개 이상) |
+
+**장면(scene)**
+
+| 키 | 타입 | 기본값 | 설명 |
+| --- | --- | --- | --- |
+| `text` | string | **필수** | 자막이자 기본 내레이션. 이모지·미지원 문자는 자동 제거 |
+| `image` | string | **필수** | 이미지 경로 (스크립트 기준 상대 경로) |
+| `id` | string | `01`, `02`… | 장면 ID. `--audio-dir` 파일명으로 사용 |
+| `duration` | number | 자동 | 장면 길이(초). 없으면 내레이션 길이 + `tail_pad` |
+| `badge` | string | 없음 | 자막 위 작은 배지 문구 (예: `저장 필수`) |
+| `subtitle` | bool | `true` | `false`면 이 장면은 자막을 굽지 않음 |
+| `narration` | string | `text` | TTS로 읽을 문장을 자막과 다르게 하고 싶을 때 |
+| `overlay` | string | 없음 | 미리 만든 PNG 오버레이(1080×1920/1350) 사용 |
+
+## Python API
+
+CLI 없이 필요한 조각만 쓸 수도 있습니다.
+
+```python
+from kr_shorts_kit import wrap_korean_lines, render_overlay, strip_unsupported_chars
+
+text = strip_unsupported_chars("12월 혜택 🔥 딱 3가지!")   # '12월 혜택 딱 3가지!'
+wrapped = wrap_korean_lines(text, max_width=14)            # 어절 단위 + 외톨이 줄 방지
+render_overlay(text, ratio="4:5", badge="저장 필수").save("overlay.png")
+
+# 픽셀 폭 기준으로 자막을 감쌀 때
+from kr_shorts_kit.subtitle import load_font
+from PIL import Image, ImageDraw
+font = load_font(72)
+draw = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+wrapped = wrap_korean_lines(text, 920, measure=lambda s: draw.textlength(s, font=font))
+```
+
+```python
+from kr_shorts_kit import RenderScene, build_video, synthesize
+
+audio = synthesize("첫 장면 내레이션입니다.", "vo/01.mp3")
+result = build_video(
+    [RenderScene(image="img/01.jpg", audio=audio, duration=3.5)],
+    "out.mp4",
+    ratio="9:16",
+    bgm="bgm.mp3",
+)
+print(result.output, result.duration, result.width, result.height)
+```
+
+## 동작 방식 메모
+
+- **전환은 `xfade`가 아니라 페이드 + concat** — 장면마다 0.4초 페이드 인/아웃을 넣은 mp4를
+  만들고 concat demuxer로 스트림 복사 결합합니다. 길이가 살짝 어긋난 클립 때문에 전체
+  렌더가 깨지지 않고, 문제가 된 장면만 다시 만들 수 있습니다.
+- **자막은 이미지 오버레이** — Pillow로 투명 PNG를 만들어 ffmpeg `overlay`로 얹습니다.
+  drawtext 필터의 폰트 경로·이스케이프 문제에서 자유롭고, 폰트가 바뀌어도 결과가 같습니다.
+- **무음 정리** — `silenceremove`(앞) + `areverse` + `silenceremove`(뒤)로 문장 양끝을
+  다듬고 150ms 패딩을 넣어 다음 문장과 붙지 않게 합니다.
+- **BGM** — `-stream_loop -1`로 무한 루프, `volume=0.13`, 1.5초 페이드 인 / 2초 페이드 아웃,
+  `amix(normalize=0)` + `alimiter`로 내레이션을 덮지 않게 믹싱합니다.
+- **이모지 필터** — NFKC 정규화로 전각 문자를 반각으로 바꾸고, 한글 폰트가 보장하는
+  문자 집합(한글·ASCII·일부 기호)만 남깁니다.
+
+## 테스트와 CI
+
+```bash
+pytest            # 51 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
+```
+
+- `.github/workflows/ci.yml` — Python 3.10/3.11/3.12 매트릭스에서 `pip install -e ".[dev]"`,
+  `pytest`, CLI 스모크 테스트(`--dry-run`), sdist/wheel 빌드
+- 테스트는 실제 ffmpeg로 1~2초짜리 영상을 만들어 결과 길이·해상도까지 검증합니다
+- `edge-tts` 호출은 테스트에서 일어나지 않습니다 (네트워크 불필요)
+
+## 프로젝트 구조
+
+```text
+kr-shorts-kit/
+├── src/kr_shorts_kit/
+│   ├── subtitle.py   # 이모지 필터, 어절 줄바꿈, 오버레이 PNG
+│   ├── tts.py        # edge-tts 래퍼 + 무음 트리밍
+│   ├── render.py     # 클립 렌더, concat, BGM 믹싱
+│   ├── script.py     # script.json 로딩/검증
+│   └── cli.py        # kr-shorts 명령
+├── examples/         # sample_script.json + 이미지 넣는 곳
+└── tests/            # 51 pytest 케이스
+```
+
+## 기여
+
+이슈·PR 환영합니다. 버그 리포트에는 `kr-shorts check-font --json` 출력과
+`script.json`(민감 정보 제외), ffmpeg 버전을 함께 적어 주세요. PR 전에 `pytest`가
+통과하는지 확인해 주시면 됩니다.
+
+## 라이선스
+
+MIT © 2026 bhccy — [LICENSE](LICENSE)
+
+## 고지
+
+- 내레이션은 Microsoft Edge의 읽기 음성 엔드포인트를 사용하는 `edge-tts`로 생성됩니다.
+  개인 프로젝트에서 쓰기 전에 해당 서비스 약관을 확인하세요.
+- 생성한 영상의 내용(사실 관계, 저작권, 초상권, 광고 표시 의무)은 사용자 책임입니다.
+  이 도구는 렌더링만 담당합니다.
+
+---
+
+## English
+
+**kr-shorts-kit** is a small Python toolkit that turns a JSON script plus a folder
+of images into Korean vertical videos for Shorts, Reels and TikTok.
+
+```bash
+pip install -e ".[dev]"
+kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp3
+```
+
+Features: `edge-tts` Korean narration with retries, ffmpeg silence trimming,
+emoji/unsupported-glyph filtering, word-aware Korean line wrapping with an
+orphan-line guard, transparent subtitle/badge PNG overlays for 1080×1920 and
+1080×1350, per-clip fade in/out with concatenation instead of `xfade`, and
+optional BGM looped at 13% volume with fade in/out.
+
+`--dry-run` prints the plan (scenes, durations, missing files) without network
+access or ffmpeg, which is what CI smoke-tests. Tests run offline: `pytest`.
+Requires Python 3.10+ and a Korean font on the system
+(`apt-get install fonts-nanum`); ffmpeg ships with `imageio-ffmpeg`.
+
+MIT licensed. Narration is produced with `edge-tts`; check the upstream
+service's terms before relying on it.

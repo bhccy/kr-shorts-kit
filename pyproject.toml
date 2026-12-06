@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kr-shorts-kit"
+version = "0.1.0"
+description = "Korean Shorts & Reels automated video pipeline CLI (edge-tts, smart Korean line-wrapping, safe transitions, BGM mixing)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "bhccy" }]
+keywords = ["korean", "shorts", "reels", "tts", "ffmpeg", "subtitle", "video", "edge-tts"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Natural Language :: Korean",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+dependencies = [
+    "edge-tts>=6.1.9",
+    "Pillow>=9.0",
+    "imageio-ffmpeg>=0.4.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+kr-shorts = "kr_shorts_kit.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/bhccy/kr-shorts-kit"
+Issues = "https://github.com/bhccy/kr-shorts-kit/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kr_shorts_kit = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["error::DeprecationWarning:kr_shorts_kit.*"]

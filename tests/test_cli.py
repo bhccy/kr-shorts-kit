@@ -1,0 +1,125 @@
+"""Tests for ``kr-shorts build --dry-run`` and the CLI surface (no network)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from kr_shorts_kit import __version__, cli
+
+SCENES = [
+    {"id": "01", "text": "첫 번째 장면입니다.", "image": "images/01.jpg", "duration": 2.0},
+    {"id": "02", "text": "두 번째 장면입니다.", "image": "images/02.jpg"},
+]
+
+
+def write_script(tmp_path, *, scenes=None, **overrides):
+    data = {"title": "테스트 영상", "ratio": "9:16", "scenes": SCENES if scenes is None else scenes}
+    data.update(overrides)
+    path = tmp_path / "script.json"
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_help(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["--help"])
+    assert excinfo.value.code == 0
+    out = capsys.readouterr().out
+    assert "build" in out and "check-font" in out and "usage: kr-shorts" in out
+
+
+def test_version(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["--version"])
+    assert excinfo.value.code == 0
+    assert __version__ in capsys.readouterr().out
+
+
+def test_check_font_json(capsys):
+    code = cli.main(["check-font", "--json"])
+    assert code in (0, 1)
+    data = json.loads(capsys.readouterr().out)
+    assert data["presets"]["9:16"] == [1080, 1920]
+    assert data["presets"]["4:5"] == [1080, 1350]
+    assert "ffmpeg" in data and "font" in data
+
+
+def test_check_font_missing_file(capsys):
+    code = cli.main(["check-font", "--json", "--font", "/nonexistent/font.ttf"])
+    assert code == 1
+    data = json.loads(capsys.readouterr().out)
+    assert data["font_found"] is False
+    assert data["hint"]
+
+
+def test_dry_run_quiet_prints_only_json(tmp_path, capsys):
+    script = write_script(tmp_path)
+    code = cli.main(["build", str(script), "--dry-run", "--quiet"])
+    assert code == 0
+    out = capsys.readouterr().out
+    report = json.loads(out)
+    assert report["scene_count"] == 2
+    assert report["size"] == [1080, 1920]
+    assert report["tts"] is True
+    assert report["scenes"][0]["duration"] == 2.0
+    assert report["scenes"][0]["missing"] == [str(tmp_path / "images" / "01.jpg")]
+
+
+def test_dry_run_human_plan_and_default_output(tmp_path, capsys):
+    script = write_script(tmp_path)
+    code = cli.main(["build", str(script), "--dry-run"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "[plan]" in out
+    report = json.loads(out[out.index("{") :])
+    assert report["output"].endswith("테스트_영상_9x16.mp4")
+    assert report["total_duration"] == pytest.approx(2.0 + 3.0)
+
+
+def test_dry_run_cli_overrides(tmp_path, capsys):
+    script = write_script(tmp_path)
+    code = cli.main(
+        ["build", str(script), "--dry-run", "--quiet", "--ratio", "4:5", "--fps", "24"]
+    )
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["size"] == [1080, 1350]
+    assert report["fps"] == 24
+
+
+def test_bad_json_returns_2(tmp_path, capsys):
+    path = tmp_path / "broken.json"
+    path.write_text("{not json", encoding="utf-8")
+    assert cli.main(["build", str(path), "--dry-run"]) == 2
+    assert "not valid JSON" in capsys.readouterr().err
+
+
+def test_empty_scenes_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path, scenes=[])
+    assert cli.main(["build", str(script), "--dry-run"]) == 2
+    assert "scenes" in capsys.readouterr().err
+
+
+def test_invalid_ratio_in_script_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path, ratio="1:1")
+    assert cli.main(["build", str(script), "--dry-run"]) == 2
+    assert "unsupported ratio" in capsys.readouterr().err
+
+
+def test_missing_image_on_build_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path)
+    assert cli.main(["build", str(script)]) == 2
+    assert "image not found" in capsys.readouterr().err
+
+
+def test_missing_script_returns_2(tmp_path, capsys):
+    assert cli.main(["build", str(tmp_path / "nope.json"), "--dry-run"]) == 2
+    assert "script not found" in capsys.readouterr().err
+
+
+def test_unknown_command_exits(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["frobnicate"])
+    assert excinfo.value.code != 0
