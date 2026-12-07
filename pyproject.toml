@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kr-shorts-kit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Korean Shorts & Reels automated video pipeline CLI (edge-tts, smart Korean line-wrapping, safe transitions, BGM mixing)"
 readme = "README.md"
 requires-python = ">=3.10"

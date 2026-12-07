@@ -32,6 +32,7 @@ __all__ = [
     "BuildResult",
     "ffmpeg_bin",
     "probe_duration",
+    "scene_duration",
     "render_scene_clip",
     "concat_video",
     "pad_audio",
@@ -48,6 +49,11 @@ DEFAULT_FPS = 30
 DEFAULT_FADE = 0.4
 DEFAULT_TAIL_PAD = 0.35
 DEFAULT_BGM_VOLUME = 0.13
+
+#: Length of a scene that has neither ``duration`` nor narration audio.
+DEFAULT_SCENE_DURATION = 3.0
+#: Shortest clip this kit renders, so a fade in + fade out still fits.
+MIN_SCENE_DURATION = 0.6
 
 
 class RenderError(RuntimeError):
@@ -129,14 +135,30 @@ def probe_duration(path: str | Path) -> float:
     return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
 
-def _scene_duration(scene: RenderScene, *, tail_pad: float, default: float = 3.0) -> float:
-    if scene.duration:
-        duration = float(scene.duration)
-    elif scene.audio is not None and Path(scene.audio).exists():
-        duration = probe_duration(scene.audio) + tail_pad
+def scene_duration(
+    scene: RenderScene,
+    *,
+    tail_pad: float = DEFAULT_TAIL_PAD,
+    default: float = DEFAULT_SCENE_DURATION,
+) -> float:
+    """Length of one scene clip in seconds.
+
+    Uses the scene's explicit ``duration`` first, then the length of its
+    narration audio plus ``tail_pad``, and ``default`` when neither exists.
+    Every clip is at least :data:`MIN_SCENE_DURATION` long.
+
+    The caption exporter uses this same function so an ``.srt`` matches the
+    rendered video instead of guessing its own timings.
+    """
+    duration = getattr(scene, "duration", None)
+    audio = getattr(scene, "audio", None)
+    if duration:
+        value = float(duration)
+    elif audio is not None and Path(audio).exists():
+        value = probe_duration(audio) + tail_pad
     else:
-        duration = default
-    return max(0.6, round(duration, 3))
+        value = default
+    return max(MIN_SCENE_DURATION, round(value, 3))
 
 
 def render_scene_clip(
@@ -440,7 +462,7 @@ def build_video(
     work.mkdir(parents=True, exist_ok=True)
 
     try:
-        durations = [_scene_duration(scene, tail_pad=tail_pad) for scene in scenes]
+        durations = [scene_duration(scene, tail_pad=tail_pad) for scene in scenes]
         total = round(sum(durations), 3)
 
         clips: list[Path] = []
@@ -516,7 +538,7 @@ def dry_run_report(
         missing = [str(path) for path in (scene.image, scene.overlay) if path and not Path(path).exists()]
         if scene.audio is not None and not Path(scene.audio).exists():
             missing.append(str(scene.audio))
-        duration = _scene_duration(scene, tail_pad=tail_pad)
+        duration = scene_duration(scene, tail_pad=tail_pad)
         total += duration
         plan.append(
             {

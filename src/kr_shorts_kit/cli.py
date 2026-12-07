@@ -2,6 +2,7 @@
 
     kr-shorts build script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp3
     kr-shorts build script.json --dry-run          # plan only, no TTS/ffmpeg
+    kr-shorts subtitles script.json -o out.srt     # SRT/VTT captions for upload
     kr-shorts check-font                           # is a Hangul font installed?
 
 Exit codes: ``0`` success, ``2`` bad script/arguments, ``3`` narration (TTS)
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from . import __version__
+from .captions import CUE_FORMATS, CaptionScene, build_cues, detect_cue_format, write_captions
 from .render import (
     DEFAULT_BGM_VOLUME,
     DEFAULT_FADE,
@@ -87,6 +89,39 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--keep-audio", type=Path, help="keep narration/overlay files in this folder")
     build.add_argument("--keep-temp", action="store_true", help="keep intermediate clips for debugging")
     build.add_argument("-q", "--quiet", action="store_true", help="only print the result path")
+
+    captions = sub.add_parser(
+        "subtitles", help="export SRT/VTT captions that match the build timeline"
+    )
+    captions.add_argument("script", type=Path, help="path to script.json")
+    captions.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="output .srt/.vtt (default: output/<title>.srt)",
+    )
+    captions.add_argument(
+        "--format",
+        choices=list(CUE_FORMATS),
+        help="caption format (default: from the output suffix, else srt)",
+    )
+    captions.add_argument(
+        "--audio-dir",
+        type=Path,
+        help="reuse narration (<scene id>.mp3/.wav) so cue lengths match the audio",
+    )
+    captions.add_argument(
+        "--wrap",
+        type=int,
+        metavar="N",
+        help="wrap each cue at N Hangul characters per line",
+    )
+    captions.add_argument(
+        "--include-hidden",
+        action="store_true",
+        help="also caption scenes marked 'subtitle': false",
+    )
+    captions.add_argument("-q", "--quiet", action="store_true", help="only print the output path")
 
     check = sub.add_parser("check-font", help="check ffmpeg and Korean font availability")
     check.add_argument("--font", type=Path, help="test this font file instead of auto-detection")
@@ -286,6 +321,84 @@ def _cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_subtitles(args: argparse.Namespace) -> int:
+    try:
+        script = load_script(args.script)
+    except ScriptError as exc:
+        _eprint(f"[error] {exc}")
+        return 2
+
+    if args.wrap is not None and args.wrap <= 0:
+        _eprint("[error] --wrap must be a positive number of characters")
+        return 2
+
+    fmt = args.format
+    if fmt is None:
+        fmt = (detect_cue_format(args.output) if args.output else None) or "srt"
+    output = args.output or Path("output") / f"{script.slug}.{fmt}"
+    if output.suffix.lower() != f".{fmt}":
+        output = output.with_suffix(f".{fmt}")
+
+    scenes = [
+        CaptionScene(
+            text=scene.text,
+            duration=scene.duration,
+            audio=_audio_for(scene.id, args.audio_dir) if args.audio_dir else None,
+            subtitle=scene.subtitle,
+            label=scene.id,
+        )
+        for scene in script.scenes
+    ]
+    missing_audio = [
+        scene.id
+        for scene, caption in zip(script.scenes, scenes)
+        if args.audio_dir and caption.audio is None
+    ]
+    cues = build_cues(
+        scenes,
+        tail_pad=script.tail_pad,
+        wrap=args.wrap,
+        include_hidden=args.include_hidden,
+    )
+    if not cues:
+        _eprint("[error] nothing to caption: every scene is hidden or has empty text")
+        return 2
+
+    try:
+        path = write_captions(cues, output, format=fmt)
+    except (OSError, ValueError) as exc:
+        _eprint(f"[error] {exc}")
+        return 4
+
+    if args.quiet:
+        print(path)
+        return 0
+
+    total = cues[-1].end
+    print(f"captions: {path}  ({len(cues)} cues, {total:.1f}s, {fmt})")
+    guessed = [
+        scene.label or f"scene {index}"
+        for index, scene in enumerate(scenes, start=1)
+        if (scene.subtitle or args.include_hidden)
+        and not scene.duration
+        and scene.audio is None
+        and scene.text.strip()
+    ]
+    if guesses := len(guessed):
+        _eprint(
+            f"[hint] {guesses} scene(s) have no 'duration' and no narration audio "
+            f"({', '.join(guessed[:4])}{'...' if guesses > 4 else ''}): "
+            "their cues use the 3.0s default, so they may drift from the video. "
+            "Add 'duration' or pass --audio-dir for exact sync."
+        )
+    if missing_audio:
+        _eprint(
+            f"[hint] --audio-dir has no narration for scene(s): {', '.join(missing_audio)} "
+            "(their cue length comes from 'duration' or the 3.0s default)"
+        )
+    return 0
+
+
 def _cmd_check_font(args: argparse.Namespace) -> int:
     font = Path(args.font) if args.font else find_korean_font()
     font_ok = bool(font and Path(font).exists())
@@ -337,6 +450,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "build":
         return _cmd_build(args)
+    if args.command == "subtitles":
+        return _cmd_subtitles(args)
     if args.command == "check-font":
         return _cmd_check_font(args)
     parser.error(f"unknown command: {args.command}")  # pragma: no cover

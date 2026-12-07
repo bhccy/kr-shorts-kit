@@ -1,12 +1,12 @@
 # kr-shorts-kit
 
-[![CI](https://github.com/bhccy/kr-shorts-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/bhccy/kr-shorts-kit/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 한국어 쇼츠·릴스 영상을 **대본 JSON + 이미지 폴더**만으로 뽑아내는 파이프라인 CLI입니다.
 `edge-tts` 한국어 내레이션, 깨지지 않는 자막(이모지 필터 + 어절 단위 줄바꿈), 클립별 안정적인
-페이드 전환, 13% 볼륨의 BGM 자동 루프·믹싱을 한 줄 명령으로 처리합니다.
+페이드 전환, 13% 볼륨의 BGM 자동 루프·믹싱을 한 줄 명령으로 처리하고, 영상과 같은 타임라인의
+자막 파일(SRT/VTT)까지 함께 뽑습니다.
 
 ```bash
 kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp3
@@ -34,9 +34,10 @@ kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp
 - **대본 하나로 영상 완성** — `script.json`의 장면마다 이미지·자막·배지·길이를 지정
 - **한국어 TTS** — `edge-tts` (`ko-KR-SunHiNeural` 기본, `--rate=-7%`로 차분하게), 재시도 포함
 - **자막 자동 생성** — Pillow로 투명 PNG 오버레이(스크림·외곽선·배지)를 만들어 ffmpeg로 합성
+- **자막 파일 내보내기** — 영상과 같은 타임라인의 SRT/VTT를 내보내 유튜브 자동 자막 대신 올리거나 CapCut·프리미어에서 다시 편집
 - **두 가지 프리셋** — 9:16 / 4:5, 어떤 비율의 이미지든 `scale`+`crop`으로 꽉 차게
 - **드라이런** — 네트워크·ffmpeg 없이 `--dry-run`으로 장면·길이·누락 파일만 확인
-- **CI 검증** — Python 3.10/3.11/3.12 매트릭스에서 51개 테스트 (`pytest`)
+- **오프라인 테스트 89개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
 
 ## 설치
 
@@ -63,7 +64,7 @@ pip install -e ".[dev]"
 
 ```bash
 kr-shorts check-font
-# kr-shorts 0.1.0 (Python 3.12.4)
+# kr-shorts 0.2.0 (Python 3.12.4)
 # ffmpeg : /.../imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2
 # font   : /usr/share/fonts/truetype/nanum/NanumGothic.ttf
 # overlay: OK
@@ -123,6 +124,7 @@ done: out.mp4  (1080x1920, 18.3s, 5 scenes)
 
 ```text
 kr-shorts build <script.json> [options]
+kr-shorts subtitles <script.json> [options]
 kr-shorts check-font [--font PATH] [--json]
 kr-shorts --version
 ```
@@ -147,6 +149,45 @@ kr-shorts --version
 | `-q, --quiet` | 결과 경로만 출력 |
 
 종료 코드: `0` 성공 · `2` 대본/인자 오류 · `3` 내레이션(TTS) 실패 · `4` 렌더 실패.
+
+## 자막 파일 내보내기 (SRT · VTT)
+
+영상에 구워 넣은 자막은 끌 수 없고 번역도 안 됩니다. 한국어 자동 자막은 여전히 오탈자가
+많아서, 같은 대본을 **영상과 똑같은 타임라인**의 자막 파일로 뽑아 올리는 편이 낫습니다.
+유튜브 자막 업로드, CapCut·프리미어 자막 트랙, 번역본 제작에 그대로 씁니다.
+
+```bash
+kr-shorts subtitles examples/sample_script.json -o out/산책코스.srt
+kr-shorts subtitles examples/sample_script.json --format vtt --wrap 18
+kr-shorts subtitles examples/sample_script.json --audio-dir vo/ -q   # 내레이션 실제 길이로
+```
+
+```text
+captions: out/산책코스.srt  (5 cues, 17.6s, srt)
+```
+
+```text
+1
+00:00:00,000 --> 00:00:03,400
+주말에 걸을 만한 우리 동네 산책 코스,
+세 곳만 골라 봤습니다.
+```
+
+| 옵션 | 설명 |
+| --- | --- |
+| `-o, --output PATH` | 출력 파일 (기본: `output/<제목>.srt`) |
+| `--format {srt,vtt}` | 형식. 없으면 출력 확장자로 판단 (`.srt`/`.vtt`) |
+| `--audio-dir DIR` | 이미 만든 내레이션(`<장면 id>.mp3/.wav`) 길이로 큐 시간 계산 |
+| `--wrap N` | 큐 한 줄을 한글 N자 기준으로 줄바꿈 |
+| `--include-hidden` | `"subtitle": false` 장면도 자막에 포함 |
+| `-q, --quiet` | 결과 경로만 출력 |
+
+큐 하나가 장면 하나이고, 길이는 `kr-shorts build`와 같은 규칙을 씁니다: 장면 `duration` →
+없으면 내레이션 길이 + `tail_pad`(`--audio-dir`가 있을 때) → 그것도 없으면 3초.
+그래서 같은 대본으로 만든 영상과 자막 파일의 끝 시간이 일치합니다. `duration`도
+`--audio-dir`도 없는 장면은 3초로 계산되며, 실행할 때 어느 장면인지 힌트로 알려 줍니다.
+`"subtitle": false` 장면은 화면에도 자막이 없으므로 기본적으로 빠지지만 시간은 그대로
+비워 둬서 뒤 큐가 밀리지 않습니다.
 
 ## `script.json` 스키마
 
@@ -198,6 +239,15 @@ wrapped = wrap_korean_lines(text, 920, measure=lambda s: draw.textlength(s, font
 ```
 
 ```python
+from kr_shorts_kit import build_cues, write_captions, load_script
+
+script = load_script("script.json")
+cues = build_cues(script.scenes, tail_pad=script.tail_pad, wrap=18)
+write_captions(cues, "out/script.vtt")        # 확장자로 형식 결정, format="srt"도 가능
+print(cues[0].start, cues[0].end, cues[0].text)
+```
+
+```python
 from kr_shorts_kit import RenderScene, build_video, synthesize
 
 audio = synthesize("첫 장면 내레이션입니다.", "vo/01.mp3")
@@ -224,16 +274,16 @@ print(result.output, result.duration, result.width, result.height)
 - **이모지 필터** — NFKC 정규화로 전각 문자를 반각으로 바꾸고, 한글 폰트가 보장하는
   문자 집합(한글·ASCII·일부 기호)만 남깁니다.
 
-## 테스트와 CI
+## 테스트
 
 ```bash
-pytest            # 51 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
+pytest            # 89 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
 ```
 
-- `.github/workflows/ci.yml` — Python 3.10/3.11/3.12 매트릭스에서 `pip install -e ".[dev]"`,
-  `pytest`, CLI 스모크 테스트(`--dry-run`), sdist/wheel 빌드
-- 테스트는 실제 ffmpeg로 1~2초짜리 영상을 만들어 결과 길이·해상도까지 검증합니다
+- 테스트는 실제 ffmpeg로 1~2초짜리 영상을 만들어 결과 길이·해상도까지 검증하고,
+  같은 장면으로 뽑은 자막 파일의 마지막 큐가 영상 길이와 맞는지도 확인합니다
 - `edge-tts` 호출은 테스트에서 일어나지 않습니다 (네트워크 불필요)
+- CI 워크플로 파일은 저장소에 포함하지 않습니다. 커밋 전에 로컬에서 `pytest`를 돌려 주세요
 
 ## 프로젝트 구조
 
@@ -243,10 +293,11 @@ kr-shorts-kit/
 │   ├── subtitle.py   # 이모지 필터, 어절 줄바꿈, 오버레이 PNG
 │   ├── tts.py        # edge-tts 래퍼 + 무음 트리밍
 │   ├── render.py     # 클립 렌더, concat, BGM 믹싱
+│   ├── captions.py   # 영상 타임라인 기준 SRT/VTT 내보내기
 │   ├── script.py     # script.json 로딩/검증
 │   └── cli.py        # kr-shorts 명령
 ├── examples/         # sample_script.json + 이미지 넣는 곳
-└── tests/            # 51 pytest 케이스
+└── tests/            # 89 pytest 케이스
 ```
 
 ## 기여
@@ -285,7 +336,9 @@ orphan-line guard, transparent subtitle/badge PNG overlays for 1080×1920 and
 optional BGM looped at 13% volume with fade in/out.
 
 `--dry-run` prints the plan (scenes, durations, missing files) without network
-access or ffmpeg, which is what CI smoke-tests. Tests run offline: `pytest`.
+access or ffmpeg. `kr-shorts subtitles script.json` exports SRT/WebVTT captions
+on the same timeline as the video, so the upload matches the burned subtitles.
+Tests run offline: `pytest` (89 cases).
 Requires Python 3.10+ and a Korean font on the system
 (`apt-get install fonts-nanum`); ffmpeg ships with `imageio-ffmpeg`.
 
