@@ -25,12 +25,13 @@ Quick start::
 
 from __future__ import annotations
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .captions import (  # noqa: E402
     CaptionScene,
     Cue,
     build_cues,
+    resolve_caption_output,
     to_srt,
     to_webvtt,
     write_captions,
@@ -61,6 +62,7 @@ __all__ = [
     "load_script",
     "normalize_sentence_audio",
     "render_overlay",
+    "resolve_caption_output",
     "save_overlay",
     "scene_duration",
     "strip_unsupported_chars",

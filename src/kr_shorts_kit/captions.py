@@ -49,6 +49,7 @@ __all__ = [
     "to_srt",
     "to_webvtt",
     "detect_cue_format",
+    "resolve_caption_output",
     "write_captions",
 ]
 
@@ -198,6 +199,45 @@ def to_webvtt(cues: Sequence[Cue]) -> str:
 def detect_cue_format(path: str | Path) -> Optional[str]:
     """Return ``"srt"``/``"vtt"`` for a file name, or ``None`` when unknown."""
     return _SUFFIX_FORMATS.get(Path(path).suffix.lower())
+
+
+def resolve_caption_output(
+    path: str | Path,
+    slug: str = "kr-shorts",
+    *,
+    format: Optional[str] = None,
+) -> tuple[Path, str]:
+    """Pick the caption file path and format for ``kr-shorts build --captions``.
+
+    * a folder (``out/captions`` or a name without a suffix) keeps
+      ``<slug>.<format>`` inside it;
+    * a ``.srt`` / ``.vtt`` / ``.webvtt`` suffix selects the format;
+    * ``format`` wins over the suffix and rewrites it;
+    * any other suffix raises :class:`ValueError` instead of guessing, so a
+      typo such as ``out/cap.txt`` does not silently become an SRT file.
+
+    Returns ``(path, format)`` with the format one of :data:`CUE_FORMATS`.
+    """
+    path = Path(path)
+    chosen = (format or "").strip().lower() or None
+    if chosen is not None and chosen not in CUE_FORMATS:
+        raise ValueError(
+            f"unknown caption format {format!r}; use one of {', '.join(CUE_FORMATS)}"
+        )
+    if path.is_dir() or not path.suffix:
+        chosen = chosen or "srt"
+        return path / f"{slug}.{chosen}", chosen
+
+    suffix_format = detect_cue_format(path)
+    if suffix_format is None and chosen is None:
+        raise ValueError(
+            f"cannot tell the caption format of {path}: use a .srt/.vtt suffix "
+            "or --captions-format"
+        )
+    chosen = chosen or str(suffix_format)
+    if path.suffix.lower() != f".{chosen}":
+        path = path.with_suffix(f".{chosen}")
+    return path, chosen
 
 
 def write_captions(

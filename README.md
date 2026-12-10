@@ -34,10 +34,10 @@ kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp
 - **대본 하나로 영상 완성** — `script.json`의 장면마다 이미지·자막·배지·길이를 지정
 - **한국어 TTS** — `edge-tts` (`ko-KR-SunHiNeural` 기본, `--rate=-7%`로 차분하게), 재시도 포함
 - **자막 자동 생성** — Pillow로 투명 PNG 오버레이(스크림·외곽선·배지)를 만들어 ffmpeg로 합성
-- **자막 파일 내보내기** — 영상과 같은 타임라인의 SRT/VTT를 내보내 유튜브 자동 자막 대신 올리거나 CapCut·프리미어에서 다시 편집
+- **자막 파일 내보내기** — 영상과 같은 타임라인의 SRT/VTT를 내보내 유튜브 자동 자막 대신 올리거나 CapCut·프리미어에서 다시 편집 (`build --captions`로 렌더와 동시에 뽑으면 큐 시간이 영상과 정확히 일치)
 - **두 가지 프리셋** — 9:16 / 4:5, 어떤 비율의 이미지든 `scale`+`crop`으로 꽉 차게
 - **드라이런** — 네트워크·ffmpeg 없이 `--dry-run`으로 장면·길이·누락 파일만 확인
-- **오프라인 테스트 89개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
+- **오프라인 테스트 114개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
 
 ## 설치
 
@@ -134,11 +134,13 @@ kr-shorts --version
 | `-o, --output PATH` | 출력 mp4 (기본: `output/<제목>_9x16.mp4`) |
 | `--ratio {9:16,4:5}` | 캔버스 프리셋 (대본 값보다 우선) |
 | `--bgm PATH` | 배경음악. 자동 루프 + 페이드 인/아웃 |
-| `--bgm-volume 0-1` | BGM 볼륨 (기본 `0.13`) |
+| `--bgm-volume 0-1` | BGM 볼륨 (대본 값, 없으면 `0.13`) |
 | `--voice NAME` | edge-tts 목소리 (기본 `ko-KR-SunHiNeural`) |
 | `--rate "+0%"/"-7%"` | 말 속도 (기본 `-7%`) |
-| `--fps N` | 프레임 레이트 (기본 30) |
-| `--fade SEC` | 클립당 페이드 길이 (기본 0.4) |
+| `--fps N` | 프레임 레이트 (대본 값, 없으면 30) |
+| `--fade SEC` | 클립당 페이드 길이 (대본 값, 없으면 0.4) |
+| `--captions PATH` | 렌더와 동시에 SRT/VTT 자막 파일 저장 (`.srt`/`.vtt` 파일 또는 폴더) |
+| `--captions-format {srt,vtt}` | `--captions` 경로에 확장자가 없을 때 형식 지정 |
 | `--dry-run` | TTS·ffmpeg 없이 계획만 JSON으로 출력 |
 | `--audio-dir DIR` | 이미 만든 내레이션 재사용 (`<장면 id>.mp3/.wav`) |
 | `--no-subtitles` | 자막 오버레이를 굽지 않음 (원본 이미지로만) |
@@ -188,6 +190,29 @@ captions: out/산책코스.srt  (5 cues, 17.6s, srt)
 `--audio-dir`도 없는 장면은 3초로 계산되며, 실행할 때 어느 장면인지 힌트로 알려 줍니다.
 `"subtitle": false` 장면은 화면에도 자막이 없으므로 기본적으로 빠지지만 시간은 그대로
 비워 둬서 뒤 큐가 밀리지 않습니다.
+
+### 렌더와 동시에 뽑기 — `build --captions`
+
+TTS로 내레이션을 새로 만들면 장면 길이는 **무음이 잘린 실제 오디오**에서 나옵니다.
+그래서 렌더가 끝난 뒤 `subtitles`를 따로 돌리면 `--audio-dir` 없이는 3초 기본값으로
+계산되어 영상과 어긋날 수 있습니다. `--captions`는 방금 렌더한 클립의 길이를 그대로
+써서 자막을 함께 저장합니다.
+
+```bash
+kr-shorts build examples/sample_script.json -o out.mp4 --captions out/산책코스.srt
+kr-shorts build examples/sample_script.json -o out.mp4 --captions out/captions/   # 폴더 → <제목>.srt
+kr-shorts build examples/sample_script.json -o out.mp4 --captions out/cap.txt --captions-format vtt
+```
+
+```text
+done: out.mp4  (1080x1920, 17.6s, 5 scenes)
+captions: out/산책코스.srt  (5 cues, 17.6s, srt)
+```
+
+경로가 폴더이거나 확장자가 없으면 `<제목>.<형식>`으로 저장되고, 형식은 확장자 →
+`--captions-format` → `srt` 순서로 정합니다. `.txt`처럼 알 수 없는 확장자는 렌더 전에
+오류(종료 코드 `2`)로 막습니다. `"subtitle": false` 장면은 여기서도 빠지고 시간만
+비워 둡니다.
 
 ## `script.json` 스키마
 
@@ -277,11 +302,12 @@ print(result.output, result.duration, result.width, result.height)
 ## 테스트
 
 ```bash
-pytest            # 89 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
+pytest            # 114 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
 ```
 
 - 테스트는 실제 ffmpeg로 1~2초짜리 영상을 만들어 결과 길이·해상도까지 검증하고,
   같은 장면으로 뽑은 자막 파일의 마지막 큐가 영상 길이와 맞는지도 확인합니다
+- `build --captions`는 자막의 마지막 큐 끝 시간이 렌더된 mp4 길이와 같은지까지 검사합니다
 - `edge-tts` 호출은 테스트에서 일어나지 않습니다 (네트워크 불필요)
 - CI 워크플로 파일은 저장소에 포함하지 않습니다. 커밋 전에 로컬에서 `pytest`를 돌려 주세요
 
@@ -297,7 +323,7 @@ kr-shorts-kit/
 │   ├── script.py     # script.json 로딩/검증
 │   └── cli.py        # kr-shorts 명령
 ├── examples/         # sample_script.json + 이미지 넣는 곳
-└── tests/            # 89 pytest 케이스
+└── tests/            # 114 pytest 케이스
 ```
 
 ## 기여
@@ -337,8 +363,10 @@ optional BGM looped at 13% volume with fade in/out.
 
 `--dry-run` prints the plan (scenes, durations, missing files) without network
 access or ffmpeg. `kr-shorts subtitles script.json` exports SRT/WebVTT captions
-on the same timeline as the video, so the upload matches the burned subtitles.
-Tests run offline: `pytest` (89 cases).
+on the same timeline as the video, so the upload matches the burned subtitles;
+`kr-shorts build --captions out.srt` writes them in the same pass, taking cue
+lengths from the clips it just rendered (trimmed narration included).
+Tests run offline: `pytest` (114 cases).
 Requires Python 3.10+ and a Korean font on the system
 (`apt-get install fonts-nanum`); ffmpeg ships with `imageio-ffmpeg`.
 

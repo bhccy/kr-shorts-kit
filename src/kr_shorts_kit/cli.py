@@ -2,6 +2,7 @@
 
     kr-shorts build script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp3
     kr-shorts build script.json --dry-run          # plan only, no TTS/ffmpeg
+    kr-shorts build script.json --captions out.srt # video + exact-sync captions
     kr-shorts subtitles script.json -o out.srt     # SRT/VTT captions for upload
     kr-shorts check-font                           # is a Hangul font installed?
 
@@ -20,7 +21,14 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from . import __version__
-from .captions import CUE_FORMATS, CaptionScene, build_cues, detect_cue_format, write_captions
+from .captions import (
+    CUE_FORMATS,
+    CaptionScene,
+    build_cues,
+    detect_cue_format,
+    resolve_caption_output,
+    write_captions,
+)
 from .render import (
     DEFAULT_BGM_VOLUME,
     DEFAULT_FADE,
@@ -31,6 +39,7 @@ from .render import (
     build_video,
     dry_run_report,
     ffmpeg_bin,
+    scene_duration,
 )
 from .script import Script, ScriptError, load_script
 from .subtitle import RATIO_SIZES, find_korean_font, render_overlay
@@ -64,13 +73,34 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument(
         "--bgm-volume",
         type=float,
-        default=DEFAULT_BGM_VOLUME,
-        help=f"BGM volume 0-1 (default: {DEFAULT_BGM_VOLUME})",
+        help=f"BGM volume 0-1 (default: from script.json, else {DEFAULT_BGM_VOLUME})",
     )
     build.add_argument("--voice", help=f"edge-tts voice (default: {DEFAULT_VOICE})")
-    build.add_argument("--rate", help=f"edge-tts speaking rate, e.g. -7%% (default: {DEFAULT_RATE})")
-    build.add_argument("--fps", type=int, default=DEFAULT_FPS, help=f"frame rate (default: {DEFAULT_FPS})")
-    build.add_argument("--fade", type=float, default=DEFAULT_FADE, help="fade in/out seconds per clip")
+    # argparse formats help strings with ``%``, so literal percent signs double.
+    _rate_default = DEFAULT_RATE.replace("%", "%%")
+    build.add_argument(
+        "--rate", help=f"edge-tts speaking rate, e.g. -7%% (default: {_rate_default})"
+    )
+    build.add_argument(
+        "--fps", type=int, help=f"frame rate (default: from script.json, else {DEFAULT_FPS})"
+    )
+    build.add_argument(
+        "--fade",
+        type=float,
+        help=f"fade in/out seconds per clip (default: from script.json, else {DEFAULT_FADE})",
+    )
+    build.add_argument(
+        "--captions",
+        type=Path,
+        metavar="PATH",
+        help="also write SRT/VTT captions on this build's exact timeline "
+        "(a .srt/.vtt file, or a folder for <title>.<format>)",
+    )
+    build.add_argument(
+        "--captions-format",
+        choices=list(CUE_FORMATS),
+        help="caption format when --captions has no .srt/.vtt suffix",
+    )
     build.add_argument(
         "--dry-run", action="store_true", help="print the build plan (JSON) without TTS or ffmpeg"
     )
@@ -198,6 +228,24 @@ def _render_scenes(
     return scenes
 
 
+def _caption_scenes(script: Script, scenes: Sequence[RenderScene]) -> list[CaptionScene]:
+    """Caption cues on the exact timeline ``build_video`` is rendering.
+
+    ``scenes`` are the render scenes earlier in ``build`` — their narration
+    files are already trimmed, so ``scene_duration`` here gives the same
+    numbers the rendered clips get instead of falling back to the 3 s default.
+    """
+    return [
+        CaptionScene(
+            text=source.text,
+            duration=scene_duration(rendered, tail_pad=script.tail_pad),
+            subtitle=source.subtitle,
+            label=source.id,
+        )
+        for source, rendered in zip(script.scenes, scenes)
+    ]
+
+
 def _cmd_build(args: argparse.Namespace) -> int:
     try:
         script = load_script(args.script, require_images=not args.dry_run)
@@ -209,10 +257,40 @@ def _cmd_build(args: argparse.Namespace) -> int:
         script.ratio = args.ratio
     if args.bgm:
         script.bgm = args.bgm
-    if args.bgm_volume is not None:
-        script.bgm_volume = args.bgm_volume
+
+    # Script values are the defaults; a flag only wins when it was given.
+    fps = args.fps if args.fps is not None else script.fps
+    fade = args.fade if args.fade is not None else script.fade
+    bgm_volume = args.bgm_volume if args.bgm_volume is not None else script.bgm_volume
     voice = args.voice or script.voice
     rate = args.rate or script.rate
+
+    if fps <= 0:
+        _eprint("[error] --fps must be a positive frame rate")
+        return 2
+    if fade < 0:
+        _eprint("[error] --fade must be zero or a positive number of seconds")
+        return 2
+    if not 0 <= bgm_volume <= 1:
+        _eprint("[error] --bgm-volume must be between 0 and 1")
+        return 2
+
+    caption_path: Optional[Path] = None
+    caption_format: Optional[str] = None
+    if args.captions is None and args.captions_format:
+        _eprint("[error] --captions-format needs --captions PATH")
+        return 2
+    if args.captions is not None:
+        try:
+            caption_path, caption_format = resolve_caption_output(
+                args.captions, script.slug, format=args.captions_format
+            )
+        except ValueError as exc:
+            _eprint(f"[error] {exc}")
+            return 2
+        if not any(scene.subtitle and scene.text.strip() for scene in script.scenes):
+            _eprint("[error] nothing to caption: every scene is hidden or has empty text")
+            return 2
 
     output = args.output
     if output is None:
@@ -235,11 +313,11 @@ def _cmd_build(args: argparse.Namespace) -> int:
             scenes,
             output,
             ratio=script.ratio,
-            fps=args.fps,
-            fade=args.fade,
+            fps=fps,
+            fade=fade,
             tail_pad=script.tail_pad,
             bgm=script.bgm,
-            bgm_volume=script.bgm_volume,
+            bgm_volume=bgm_volume,
         )
         report.update(
             {
@@ -251,14 +329,22 @@ def _cmd_build(args: argparse.Namespace) -> int:
                 "tts": args.audio_dir is None,
             }
         )
+        if caption_path is not None:
+            report["captions"] = {
+                "path": str(caption_path),
+                "format": caption_format,
+                "include_hidden": False,
+            }
         if args.quiet:
             print(json.dumps(report, ensure_ascii=False))
         else:
             print(f"[plan] {script.title or script.path.name}")
             print(
                 f"[plan] {len(script.scenes)} scenes, {report['total_duration']}s, "
-                f"{report['size'][0]}x{report['size'][1]} @ {args.fps}fps"
+                f"{report['size'][0]}x{report['size'][1]} @ {fps}fps"
             )
+            if caption_path is not None:
+                print(f"[plan] captions: {caption_path} ({caption_format})")
             for scene in report["scenes"]:
                 missing = f"  (missing: {', '.join(scene['missing'])})" if scene["missing"] else ""
                 print(f"  #{scene['index']:02d} {scene['duration']}s {scene['image']}{missing}")
@@ -296,11 +382,11 @@ def _cmd_build(args: argparse.Namespace) -> int:
             scenes,
             output,
             ratio=script.ratio,
-            fps=args.fps,
-            fade=args.fade,
+            fps=fps,
+            fade=fade,
             tail_pad=script.tail_pad,
             bgm=script.bgm,
-            bgm_volume=script.bgm_volume,
+            bgm_volume=bgm_volume,
             keep_temp=args.keep_temp,
             progress=progress,
         )
@@ -318,6 +404,18 @@ def _cmd_build(args: argparse.Namespace) -> int:
             f"done: {result.output}  ({result.width}x{result.height}, "
             f"{result.duration:.1f}s, {result.scene_count} scenes)"
         )
+
+    if caption_path is not None:
+        cues = build_cues(_caption_scenes(script, scenes), tail_pad=script.tail_pad)
+        try:
+            written = write_captions(cues, caption_path, format=caption_format)
+        except (OSError, ValueError) as exc:
+            _eprint(f"[error] could not write captions: {exc}")
+            _eprint(f"[hint] the video was written: {result.output}")
+            return 4
+        if not args.quiet:
+            total = cues[-1].end if cues else 0.0
+            print(f"captions: {written}  ({len(cues)} cues, {total:.1f}s, {caption_format})")
     return 0
 
 

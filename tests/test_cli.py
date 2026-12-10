@@ -30,6 +30,14 @@ def test_help(capsys):
     assert "build" in out and "check-font" in out and "usage: kr-shorts" in out
 
 
+def test_build_help_lists_captions(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["build", "--help"])
+    assert excinfo.value.code == 0
+    out = capsys.readouterr().out
+    assert "--captions" in out and "--captions-format" in out
+
+
 def test_version(capsys):
     with pytest.raises(SystemExit) as excinfo:
         cli.main(["--version"])
@@ -87,6 +95,55 @@ def test_dry_run_cli_overrides(tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["size"] == [1080, 1350]
     assert report["fps"] == 24
+
+
+def test_script_fps_fade_and_bgm_volume_are_used(tmp_path, capsys):
+    # Regression: argparse defaults used to overwrite these script values.
+    script = write_script(tmp_path, fps=24, fade=0.9, bgm_volume=0.3)
+    assert cli.main(["build", str(script), "--dry-run", "--quiet"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["fps"] == 24
+    assert report["fade"] == pytest.approx(0.9)
+    assert report["bgm_volume"] == pytest.approx(0.3)
+
+
+def test_flags_still_win_over_the_script(tmp_path, capsys):
+    script = write_script(tmp_path, fps=24, fade=0.9, bgm_volume=0.3)
+    code = cli.main(
+        [
+            "build", str(script), "--dry-run", "--quiet",
+            "--fps", "25", "--fade", "0.2", "--bgm-volume", "0.5",
+        ]
+    )
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["fps"] == 25
+    assert report["fade"] == pytest.approx(0.2)
+    assert report["bgm_volume"] == pytest.approx(0.5)
+
+
+def test_bgm_volume_out_of_range_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path)
+    assert cli.main(["build", str(script), "--dry-run", "--bgm-volume", "1.4"]) == 2
+    assert "--bgm-volume" in capsys.readouterr().err
+
+
+def test_bgm_volume_from_the_script_is_validated(tmp_path, capsys):
+    script = write_script(tmp_path, bgm_volume=2.0)
+    assert cli.main(["build", str(script), "--dry-run"]) == 2
+    assert "bgm_volume" in capsys.readouterr().err
+
+
+def test_zero_fps_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path)
+    assert cli.main(["build", str(script), "--dry-run", "--fps", "0"]) == 2
+    assert "--fps" in capsys.readouterr().err
+
+
+def test_negative_fade_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path)
+    assert cli.main(["build", str(script), "--dry-run", "--fade", "-1"]) == 2
+    assert "--fade" in capsys.readouterr().err
 
 
 def test_bad_json_returns_2(tmp_path, capsys):
