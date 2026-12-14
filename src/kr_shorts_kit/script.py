@@ -36,7 +36,17 @@ from .render import DEFAULT_BGM_VOLUME, DEFAULT_FADE, DEFAULT_FPS, DEFAULT_TAIL_
 from .subtitle import DEFAULT_RATIO, RATIO_SIZES, strip_unsupported_chars
 from .tts import DEFAULT_RATE, DEFAULT_VOICE
 
-__all__ = ["Scene", "Script", "ScriptError", "load_script"]
+__all__ = [
+    "NARRATION_SUFFIXES",
+    "Scene",
+    "Script",
+    "ScriptError",
+    "find_narration",
+    "load_script",
+]
+
+#: File suffixes ``--audio-dir`` looks for, in order, per scene id.
+NARRATION_SUFFIXES = (".mp3", ".wav", ".m4a")
 
 
 class ScriptError(ValueError):
@@ -86,6 +96,48 @@ class Script:
         return cleaned or "kr-shorts"
 
 
+def find_narration(scene_id: str, audio_dir: str | Path) -> Optional[Path]:
+    """Existing narration file for ``scene_id`` in ``audio_dir``, or ``None``.
+
+    ``--audio-dir`` is how a creator reuses narration they already made, so
+    the CLI and the linter have to agree on which file a scene would get.
+    """
+    audio_dir = Path(audio_dir)
+    for suffix in NARRATION_SUFFIXES:
+        candidate = audio_dir / f"{scene_id}{suffix}"
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _number(path: Path, data: dict, key: str, default: float) -> float:
+    """Read a numeric option, rejecting booleans and non-numeric text."""
+    value = data.get(key, default)
+    if isinstance(value, bool):
+        raise ScriptError(f"{path}: '{key}' must be a number")
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise ScriptError(f"{path}: '{key}' must be a number") from exc
+
+
+def _boolean(path: Path, raw: dict, key: str, default: bool, *, index: int) -> bool:
+    """Read a JSON boolean, so ``"subtitle": "false"`` cannot mean *true*.
+
+    ``bool("false")`` is ``True``: a quoted string used to keep a hidden
+    scene visible. Only JSON ``true``/``false`` (and the 0/1 shorthand) pass.
+    """
+    value = raw.get(key, default)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    raise ScriptError(
+        f"{path}: scene {index} '{key}' must be true or false (JSON boolean), "
+        f"not {value!r}"
+    )
+
+
 def _resolve(base: Path, value: Any, field_name: str, index: Optional[int] = None) -> Path:
     if not isinstance(value, str) or not value.strip():
         where = f"scene {index} " if index is not None else ""
@@ -127,7 +179,10 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
     for index, raw in enumerate(raw_scenes, start=1):
         if not isinstance(raw, dict):
             raise ScriptError(f"{path}: scene {index} must be an object")
-        raw_text = str(raw.get("text", "")).strip()
+        raw_value = raw.get("text", "")
+        if not isinstance(raw_value, str):
+            raise ScriptError(f"{path}: scene {index} 'text' must be a string")
+        raw_text = raw_value.strip()
         if not raw_text:
             raise ScriptError(f"{path}: scene {index} needs non-empty 'text'")
         image = _resolve(base, raw.get("image"), "image", index)
@@ -143,16 +198,24 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
             if duration <= 0:
                 raise ScriptError(f"{path}: scene {index} 'duration' must be positive")
 
+        narration = raw.get("narration")
+        if narration is not None and not isinstance(narration, str):
+            # A number here used to reach TTS as an int and crash on .strip().
+            raise ScriptError(f"{path}: scene {index} 'narration' must be a string")
+        badge = raw.get("badge")
+        if badge is not None and not isinstance(badge, str):
+            raise ScriptError(f"{path}: scene {index} 'badge' must be a string")
+
         overlay = raw.get("overlay")
         scenes.append(
             Scene(
                 text=strip_unsupported_chars(raw_text),
                 image=image,
                 duration=duration,
-                badge=raw.get("badge"),
-                subtitle=bool(raw.get("subtitle", True)),
+                badge=badge,
+                subtitle=_boolean(path, raw, "subtitle", True, index=index),
                 overlay=_resolve(base, overlay, "overlay", index) if overlay else None,
-                narration=raw.get("narration"),
+                narration=narration,
                 id=str(raw.get("id") or f"{index:02d}"),
             )
         )
@@ -162,23 +225,38 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
     if require_images and bgm_path is not None and not bgm_path.exists():
         raise ScriptError(f"{path}: bgm not found: {bgm_path}")
 
-    try:
-        bgm_volume = float(data.get("bgm_volume", DEFAULT_BGM_VOLUME))
-    except (TypeError, ValueError) as exc:
-        raise ScriptError(f"{path}: 'bgm_volume' must be a number between 0 and 1") from exc
+    bgm_volume = _number(path, data, "bgm_volume", DEFAULT_BGM_VOLUME)
     if not 0 <= bgm_volume <= 1:
         raise ScriptError(f"{path}: 'bgm_volume' must be between 0 and 1")
+
+    # The CLI validates its own flags; the script is the other way in, and a
+    # bad value here used to reach ffmpeg as a render failure (exit 4).
+    fps_value = _number(path, data, "fps", DEFAULT_FPS)
+    if fps_value != int(fps_value) or fps_value <= 0:
+        raise ScriptError(f"{path}: 'fps' must be a positive whole number")
+    fade = _number(path, data, "fade", DEFAULT_FADE)
+    if fade < 0:
+        raise ScriptError(f"{path}: 'fade' must be zero or a positive number of seconds")
+    tail_pad = _number(path, data, "tail_pad", DEFAULT_TAIL_PAD)
+    if tail_pad < 0:
+        raise ScriptError(f"{path}: 'tail_pad' must be zero or a positive number of seconds")
+
+    voice = data.get("voice", DEFAULT_VOICE)
+    rate = data.get("rate", DEFAULT_RATE)
+    for key, value in (("voice", voice), ("rate", rate)):
+        if not isinstance(value, str) or not value.strip():
+            raise ScriptError(f"{path}: '{key}' must be a non-empty string")
 
     return Script(
         path=path,
         title=str(data.get("title", "")),
         ratio=ratio,
-        voice=str(data.get("voice", DEFAULT_VOICE)),
-        rate=str(data.get("rate", DEFAULT_RATE)),
+        voice=voice,
+        rate=rate,
         bgm=bgm_path,
         bgm_volume=bgm_volume,
-        fps=int(data.get("fps", DEFAULT_FPS)),
-        fade=float(data.get("fade", DEFAULT_FADE)),
-        tail_pad=float(data.get("tail_pad", DEFAULT_TAIL_PAD)),
+        fps=int(fps_value),
+        fade=fade,
+        tail_pad=tail_pad,
         scenes=scenes,
     )

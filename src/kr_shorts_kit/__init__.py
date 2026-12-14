@@ -8,6 +8,7 @@ The package is split into four small modules that can be used on their own:
   silence trimming.
 * :mod:`kr_shorts_kit.render` — per-clip fade in/out, concat, BGM mixing.
 * :mod:`kr_shorts_kit.captions` — SRT / WebVTT export on the same timeline.
+* :mod:`kr_shorts_kit.lint` — preflight check for ``script.json``.
 * :mod:`kr_shorts_kit.cli` — the ``kr-shorts`` command line.
 
 Quick start::
@@ -21,11 +22,16 @@ Quick start::
 
     script = load_script("script.json")
     write_captions(build_cues(script.scenes), "script.srt")
+
+    from kr_shorts_kit import lint_script
+
+    report = lint_script("script.json")           # no ffmpeg, no network
+    print(report.ok, [issue.code for issue in report.issues])
 """
 
 from __future__ import annotations
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .captions import (  # noqa: E402
     CaptionScene,
@@ -37,7 +43,8 @@ from .captions import (  # noqa: E402
     write_captions,
 )
 from .render import BuildResult, RenderScene, build_video, scene_duration  # noqa: E402
-from .script import Scene, Script, ScriptError, load_script  # noqa: E402
+from .lint import Issue, LintReport, lint_script  # noqa: E402
+from .script import Scene, Script, ScriptError, find_narration, load_script  # noqa: E402
 from .subtitle import (  # noqa: E402
     RATIO_SIZES,
     render_overlay,
@@ -53,12 +60,16 @@ __all__ = [
     "BuildResult",
     "CaptionScene",
     "Cue",
+    "Issue",
+    "LintReport",
     "RenderScene",
     "Scene",
     "Script",
     "ScriptError",
     "build_cues",
     "build_video",
+    "find_narration",
+    "lint_script",
     "load_script",
     "normalize_sentence_audio",
     "render_overlay",

@@ -4,10 +4,11 @@
     kr-shorts build script.json --dry-run          # plan only, no TTS/ffmpeg
     kr-shorts build script.json --captions out.srt # video + exact-sync captions
     kr-shorts subtitles script.json -o out.srt     # SRT/VTT captions for upload
+    kr-shorts lint script.json                     # check the script before rendering
     kr-shorts check-font                           # is a Hangul font installed?
 
-Exit codes: ``0`` success, ``2`` bad script/arguments, ``3`` narration (TTS)
-failure, ``4`` render failure.
+Exit codes: ``0`` success, ``1`` lint found problems, ``2`` bad
+script/arguments, ``3`` narration (TTS) failure, ``4`` render failure.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from .captions import (
     resolve_caption_output,
     write_captions,
 )
+from .lint import DEFAULT_CAPTION_WIDTH, DEFAULT_MAX_CAPTION_LINES, lint_script
 from .render import (
     DEFAULT_BGM_VOLUME,
     DEFAULT_FADE,
@@ -41,7 +43,7 @@ from .render import (
     ffmpeg_bin,
     scene_duration,
 )
-from .script import Script, ScriptError, load_script
+from .script import Script, ScriptError, find_narration, load_script
 from .subtitle import RATIO_SIZES, find_korean_font, render_overlay
 from .tts import DEFAULT_RATE, DEFAULT_VOICE, TTSError, normalize_sentence_audio, synthesize
 
@@ -157,15 +159,37 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--font", type=Path, help="test this font file instead of auto-detection")
     check.add_argument("--json", action="store_true", help="print the result as JSON")
 
+    lint = sub.add_parser(
+        "lint",
+        help="check a script.json before rendering (dropped characters, ids, captions, files)",
+    )
+    lint.add_argument("script", type=Path, help="path to script.json")
+    lint.add_argument(
+        "--audio-dir",
+        type=Path,
+        help="also check that every scene has <id>.mp3/.wav/.m4a here",
+    )
+    lint.add_argument(
+        "--caption-width",
+        type=float,
+        metavar="N",
+        help="Hangul characters per caption line before wrapping is advised "
+        f"(default: {DEFAULT_CAPTION_WIDTH})",
+    )
+    lint.add_argument(
+        "--max-caption-lines",
+        type=int,
+        metavar="N",
+        help="wrapped lines allowed before a subtitle is too long "
+        f"(default: {DEFAULT_MAX_CAPTION_LINES})",
+    )
+    lint.add_argument(
+        "--no-files", action="store_true", help="skip the image/overlay/bgm existence checks"
+    )
+    lint.add_argument("--strict", action="store_true", help="exit 1 on warnings too (for CI)")
+    lint.add_argument("--json", action="store_true", help="print the report as JSON")
+
     return parser
-
-
-def _audio_for(scene_id: str, audio_dir: Path) -> Optional[Path]:
-    for suffix in (".mp3", ".wav", ".m4a"):
-        candidate = audio_dir / f"{scene_id}{suffix}"
-        if candidate.exists():
-            return candidate
-    return None
 
 
 def _render_scenes(
@@ -198,7 +222,7 @@ def _render_scenes(
 
         audio_path: Optional[Path] = None
         if audio_dir is not None:
-            audio_path = _audio_for(scene.id, audio_dir)
+            audio_path = find_narration(scene.id, audio_dir)
             if audio_path is None:
                 missing_audio.append(scene.id)
         elif scene.spoken_text:
@@ -302,7 +326,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
         scenes = [
             RenderScene(
                 image=scene.image,
-                audio=_audio_for(scene.id, args.audio_dir) if args.audio_dir else None,
+                audio=find_narration(scene.id, args.audio_dir) if args.audio_dir else None,
                 duration=scene.duration,
                 overlay=scene.overlay,
                 label=scene.id,
@@ -441,7 +465,7 @@ def _cmd_subtitles(args: argparse.Namespace) -> int:
         CaptionScene(
             text=scene.text,
             duration=scene.duration,
-            audio=_audio_for(scene.id, args.audio_dir) if args.audio_dir else None,
+            audio=find_narration(scene.id, args.audio_dir) if args.audio_dir else None,
             subtitle=scene.subtitle,
             label=scene.id,
         )
@@ -494,6 +518,52 @@ def _cmd_subtitles(args: argparse.Namespace) -> int:
             f"[hint] --audio-dir has no narration for scene(s): {', '.join(missing_audio)} "
             "(their cue length comes from 'duration' or the 3.0s default)"
         )
+    return 0
+
+
+def _cmd_lint(args: argparse.Namespace) -> int:
+    caption_width = (
+        args.caption_width if args.caption_width is not None else DEFAULT_CAPTION_WIDTH
+    )
+    max_caption_lines = (
+        args.max_caption_lines
+        if args.max_caption_lines is not None
+        else DEFAULT_MAX_CAPTION_LINES
+    )
+    try:
+        report = lint_script(
+            args.script,
+            check_files=not args.no_files,
+            audio_dir=args.audio_dir,
+            caption_width=caption_width,
+            max_caption_lines=max_caption_lines,
+        )
+    except ScriptError as exc:
+        _eprint(f"[error] {exc}")
+        return 2
+    except ValueError as exc:  # bad --caption-width / --max-caption-lines
+        _eprint(f"[error] {exc}")
+        return 2
+
+    if args.json:
+        print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(f"lint: {report.path}  ({report.title or report.path.name}, {report.ratio})")
+        print(
+            f"  {report.scene_count} scenes, {report.cue_count} cues, "
+            f"~{report.estimated_duration:.1f}s"
+        )
+        for issue in report.issues:
+            print(f"  {issue.format()}")
+        if not report.issues:
+            print("  no issues")
+        else:
+            print(f"  {len(report.errors)} error(s), {len(report.warnings)} warning(s)")
+
+    if report.errors:
+        return 1
+    if args.strict and report.warnings:
+        return 1
     return 0
 
 
@@ -550,6 +620,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_build(args)
     if args.command == "subtitles":
         return _cmd_subtitles(args)
+    if args.command == "lint":
+        return _cmd_lint(args)
     if args.command == "check-font":
         return _cmd_check_font(args)
     parser.error(f"unknown command: {args.command}")  # pragma: no cover

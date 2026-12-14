@@ -6,7 +6,8 @@
 한국어 쇼츠·릴스 영상을 **대본 JSON + 이미지 폴더**만으로 뽑아내는 파이프라인 CLI입니다.
 `edge-tts` 한국어 내레이션, 깨지지 않는 자막(이모지 필터 + 어절 단위 줄바꿈), 클립별 안정적인
 페이드 전환, 13% 볼륨의 BGM 자동 루프·믹싱을 한 줄 명령으로 처리하고, 영상과 같은 타임라인의
-자막 파일(SRT/VTT)까지 함께 뽑습니다.
+자막 파일(SRT/VTT)까지 함께 뽑습니다. 렌더를 걸기 전에 대본을 점검하는 `kr-shorts lint`도
+들어 있습니다.
 
 ```bash
 kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp3
@@ -35,9 +36,10 @@ kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp
 - **한국어 TTS** — `edge-tts` (`ko-KR-SunHiNeural` 기본, `--rate=-7%`로 차분하게), 재시도 포함
 - **자막 자동 생성** — Pillow로 투명 PNG 오버레이(스크림·외곽선·배지)를 만들어 ffmpeg로 합성
 - **자막 파일 내보내기** — 영상과 같은 타임라인의 SRT/VTT를 내보내 유튜브 자동 자막 대신 올리거나 CapCut·프리미어에서 다시 편집 (`build --captions`로 렌더와 동시에 뽑으면 큐 시간이 영상과 정확히 일치)
+- **렌더 전 점검** — `kr-shorts lint`가 이모지 때문에 사라질 글자, 겹친 장면 `id`, 화면을 덮는 자막, 없는 파일을 ffmpeg 없이 미리 잡음
 - **두 가지 프리셋** — 9:16 / 4:5, 어떤 비율의 이미지든 `scale`+`crop`으로 꽉 차게
 - **드라이런** — 네트워크·ffmpeg 없이 `--dry-run`으로 장면·길이·누락 파일만 확인
-- **오프라인 테스트 114개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
+- **오프라인 테스트 178개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
 
 ## 설치
 
@@ -64,7 +66,7 @@ pip install -e ".[dev]"
 
 ```bash
 kr-shorts check-font
-# kr-shorts 0.2.0 (Python 3.12.4)
+# kr-shorts 0.4.0 (Python 3.12.4)
 # ffmpeg : /.../imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2
 # font   : /usr/share/fonts/truetype/nanum/NanumGothic.ttf
 # overlay: OK
@@ -125,6 +127,7 @@ done: out.mp4  (1080x1920, 18.3s, 5 scenes)
 ```text
 kr-shorts build <script.json> [options]
 kr-shorts subtitles <script.json> [options]
+kr-shorts lint <script.json> [options]
 kr-shorts check-font [--font PATH] [--json]
 kr-shorts --version
 ```
@@ -150,7 +153,57 @@ kr-shorts --version
 | `--keep-temp` | 중간 클립 보관 (디버깅) |
 | `-q, --quiet` | 결과 경로만 출력 |
 
-종료 코드: `0` 성공 · `2` 대본/인자 오류 · `3` 내레이션(TTS) 실패 · `4` 렌더 실패.
+종료 코드: `0` 성공 · `1` `lint`가 문제를 찾음 · `2` 대본/인자 오류 · `3` 내레이션(TTS) 실패 · `4` 렌더 실패.
+
+## 렌더 전 점검 — `kr-shorts lint`
+
+`kr-shorts build`는 대본이 깨져 있으면 바로 멈추지만, 조용히 지나가는 문제가 있습니다.
+이모지는 자막에서 말없이 사라지고, 장면 `id`가 겹치면 `--audio-dir`가 두 장면에 같은 음성을
+넣고, 0.6초보다 짧은 `duration`은 렌더 단계에서 늘어납니다. `lint`는 ffmpeg도, edge-tts도,
+파일 쓰기도 없이 `script.json` 하나만 읽어 이런 것들을 먼저 알려 줍니다.
+
+```bash
+kr-shorts lint examples/sample_script.json             # 이미지·BGM 존재까지 확인
+kr-shorts lint examples/sample_script.json --no-files  # 미디어 없이 대본만
+kr-shorts lint script.json --audio-dir vo/ --strict    # CI용: 경고도 실패로
+```
+
+```text
+$ kr-shorts lint script.json --no-files
+lint: script.json  (12월 청년 혜택 3가지, 9:16)
+  2 scenes, 2 cues, ~3.6s
+  [warning] scene 1 (01): text loses 1 character a Korean font may not draw (🔥); the subtitle will read "12월에 놓치면 손해인 청년 혜택, 딱 세 가지입니다" [unsupported-chars]
+  [warning] scene 1 (01): duration 0.3s is below the 0.6s minimum; it will render as 0.6s [clamped-duration]
+  [error] scene 2 (01): id '01' is already used by scene 1; a scene id names its narration file, so --audio-dir would give both scenes the same voice [duplicate-id]
+  [warning] scene 2 (01): subtitle wraps to 3 lines at 20 characters (limit 2) and will cover the image; split the scene or shorten the text [caption-overflow]
+  1 error(s), 3 warning(s)
+```
+
+| 코드 | 수준 | 내용 |
+| --- | --- | --- |
+| `missing-image` | 오류 | 이미지 파일이 없음 (`build`도 여기서 멈춤) |
+| `missing-bgm` | 오류 | `bgm` 파일이 없음 |
+| `missing-narration` | 오류 | `--audio-dir`에 `<id>.mp3/.wav/.m4a`가 없음 |
+| `duplicate-id` | 오류 | 장면 `id`가 겹침 — `--audio-dir`가 같은 음성을 두 장면에 넣음 |
+| `unsupported-chars` | 경고 | 한글 폰트가 못 그려 자막에서 사라질 문자 (`text`·`narration`·`badge`) |
+| `clamped-duration` | 경고 | `duration`이 0.6초 미만이라 0.6초로 늘어남 |
+| `caption-overflow` | 경고 | 자막이 `--caption-width`(기본 20자)에서 `--max-caption-lines`(기본 2줄)를 넘어 화면을 덮음 |
+| `missing-overlay` | 경고 | `overlay` PNG가 없어 자막 없이 그냥 진행됨 |
+
+| 옵션 | 설명 |
+| --- | --- |
+| `--audio-dir DIR` | 장면마다 `<id>.mp3/.wav/.m4a`가 있는지 확인 (`--no-files`여도 확인) |
+| `--caption-width N` | 자막 한 줄 기준 한글 글자 수 (기본 20) |
+| `--max-caption-lines N` | 허용하는 자막 줄 수 (기본 2) |
+| `--no-files` | 이미지·오버레이·BGM 파일 확인 생략 |
+| `--strict` | 경고만 있어도 종료 코드 `1` (CI·커밋 훅용) |
+| `--json` | 같은 내용을 JSON으로 출력 (`ok`, `errors`, `warnings`, `issues[]`) |
+
+오류가 있으면 종료 코드 `1`, 없으면 `0`입니다. 자막 줄바꿈은 오버레이·`--wrap`과 같은
+`wrap_korean_lines()`를 씁니다. 길이는 `build`와 같은 순서로 계산합니다: 장면 `duration` →
+`--audio-dir`의 내레이션 실제 길이 + `tail_pad` → 3초 기본. 그래서 `--audio-dir`를 주면 예상
+길이가 실제 렌더와 거의 같고, TTS로 내레이션을 새로 만들 때는 아직 길이가 없으므로 `duration`이
+없는 장면이 3초로 계산됩니다(`build --dry-run`과 같은 결과).
 
 ## 자막 파일 내보내기 (SRT · VTT)
 
@@ -244,6 +297,11 @@ captions: out/산책코스.srt  (5 cues, 17.6s, srt)
 | `narration` | string | `text` | TTS로 읽을 문장을 자막과 다르게 하고 싶을 때 |
 | `overlay` | string | 없음 | 미리 만든 PNG 오버레이(1080×1920/1350) 사용 |
 
+`text`·`narration`·`badge`는 문자열, `subtitle`은 JSON `true`/`false`(0/1 축약 가능)여야
+합니다. `fps`는 양의 정수, `fade`·`tail_pad`는 0 이상이어야 하고, 어긋난 값은 렌더 전에
+종료 코드 `2`로 알려 줍니다. `"subtitle": "false"`처럼 따옴표로 감싼 문자열은 오류로 막습니다 —
+`bool("false")`가 참이라 숨긴 장면이 그대로 나오기 때문입니다.
+
 ## Python API
 
 CLI 없이 필요한 조각만 쓸 수도 있습니다.
@@ -270,6 +328,16 @@ script = load_script("script.json")
 cues = build_cues(script.scenes, tail_pad=script.tail_pad, wrap=18)
 write_captions(cues, "out/script.vtt")        # 확장자로 형식 결정, format="srt"도 가능
 print(cues[0].start, cues[0].end, cues[0].text)
+```
+
+```python
+from kr_shorts_kit import lint_script
+
+report = lint_script("script.json", audio_dir="vo/")
+print(report.ok, len(report.errors), len(report.warnings))
+for issue in report.issues:
+    print(issue.format())      # [warning] scene 2 (02): ... [unsupported-chars]
+json_ready = report.as_dict()
 ```
 
 ```python
@@ -302,12 +370,13 @@ print(result.output, result.duration, result.width, result.height)
 ## 테스트
 
 ```bash
-pytest            # 114 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
+pytest            # 178 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
 ```
 
 - 테스트는 실제 ffmpeg로 1~2초짜리 영상을 만들어 결과 길이·해상도까지 검증하고,
   같은 장면으로 뽑은 자막 파일의 마지막 큐가 영상 길이와 맞는지도 확인합니다
 - `build --captions`는 자막의 마지막 큐 끝 시간이 렌더된 mp4 길이와 같은지까지 검사합니다
+- `lint`는 ffmpeg 없이 도는 테스트로, 사라지는 문자·중복 `id`·짧은 `duration`·넘치는 자막·없는 파일을 각각 확인합니다
 - `edge-tts` 호출은 테스트에서 일어나지 않습니다 (네트워크 불필요)
 - CI 워크플로 파일은 저장소에 포함하지 않습니다. 커밋 전에 로컬에서 `pytest`를 돌려 주세요
 
@@ -320,10 +389,11 @@ kr-shorts-kit/
 │   ├── tts.py        # edge-tts 래퍼 + 무음 트리밍
 │   ├── render.py     # 클립 렌더, concat, BGM 믹싱
 │   ├── captions.py   # 영상 타임라인 기준 SRT/VTT 내보내기
+│   ├── lint.py       # script.json 사전 점검 (kr-shorts lint)
 │   ├── script.py     # script.json 로딩/검증
 │   └── cli.py        # kr-shorts 명령
 ├── examples/         # sample_script.json + 이미지 넣는 곳
-└── tests/            # 114 pytest 케이스
+└── tests/            # 178 pytest 케이스
 ```
 
 ## 기여
@@ -366,7 +436,12 @@ access or ffmpeg. `kr-shorts subtitles script.json` exports SRT/WebVTT captions
 on the same timeline as the video, so the upload matches the burned subtitles;
 `kr-shorts build --captions out.srt` writes them in the same pass, taking cue
 lengths from the clips it just rendered (trimmed narration included).
-Tests run offline: `pytest` (114 cases).
+`kr-shorts lint script.json` preflights the script without ffmpeg or network: it
+reports characters a Korean font cannot draw (emoji dropped from subtitles),
+duplicate scene ids, durations below the 0.6 s minimum, subtitles that wrap past
+the canvas, and missing image/overlay/bgm/narration files, exiting 1 on errors
+(`--strict` also on warnings, `--json` for tooling).
+Tests run offline: `pytest` (178 cases).
 Requires Python 3.10+ and a Korean font on the system
 (`apt-get install fonts-nanum`); ffmpeg ships with `imageio-ffmpeg`.
 

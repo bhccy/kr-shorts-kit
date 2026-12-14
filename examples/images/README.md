@@ -11,6 +11,7 @@
 
 ```bash
 kr-shorts build examples/sample_script.json --dry-run
+kr-shorts lint examples/sample_script.json --no-files   # 대본 점검 / lint the script
 ```
 
 ---

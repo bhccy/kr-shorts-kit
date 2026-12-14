@@ -180,3 +180,86 @@ def test_unknown_command_exits(capsys):
     with pytest.raises(SystemExit) as excinfo:
         cli.main(["frobnicate"])
     assert excinfo.value.code != 0
+
+
+def test_help_lists_lint(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["--help"])
+    assert excinfo.value.code == 0
+    assert "lint" in capsys.readouterr().out
+
+
+def test_lint_help(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["lint", "--help"])
+    assert excinfo.value.code == 0
+    out = capsys.readouterr().out
+    assert "--strict" in out and "--audio-dir" in out and "--json" in out
+
+
+def test_lint_clean_script_returns_0(tmp_path, capsys):
+    script = write_script(tmp_path)
+    code = cli.main(["lint", str(script), "--no-files"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "2 scenes, 2 cues" in out
+    assert "no issues" in out
+
+
+def test_lint_missing_image_returns_1(tmp_path, capsys):
+    script = write_script(tmp_path)
+    assert cli.main(["lint", str(script)]) == 1
+    out = capsys.readouterr().out
+    assert "[error]" in out and "[missing-image]" in out
+    assert "2 error(s), 0 warning(s)" in out
+
+
+def test_lint_warning_returns_0_unless_strict(tmp_path, capsys):
+    scenes = [dict(SCENES[0], text="오늘의 혜택 🔥 굿"), SCENES[1]]
+    script = write_script(tmp_path, scenes=scenes)
+    assert cli.main(["lint", str(script), "--no-files"]) == 0
+    assert "[warning]" in capsys.readouterr().out
+    assert cli.main(["lint", str(script), "--no-files", "--strict"]) == 1
+
+
+def test_lint_json_report(tmp_path, capsys):
+    script = write_script(tmp_path)
+    code = cli.main(["lint", str(script), "--json", "--no-files"])
+    assert code == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["ok"] is True
+    assert data["scene_count"] == 2
+    assert data["issues"] == []
+    assert data["estimated_duration"] == pytest.approx(5.0)
+
+
+def test_lint_missing_script_returns_2(tmp_path, capsys):
+    assert cli.main(["lint", str(tmp_path / "nope.json")]) == 2
+    assert "script not found" in capsys.readouterr().err
+
+
+def test_lint_bad_caption_width_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path)
+    assert cli.main(["lint", str(script), "--no-files", "--caption-width", "0"]) == 2
+    assert "caption_width" in capsys.readouterr().err
+
+
+def test_lint_audio_dir_flag(tmp_path, capsys):
+    script = write_script(tmp_path)
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (audio / "01.mp3").write_bytes(b"")
+    assert cli.main(["lint", str(script), "--no-files", "--audio-dir", str(audio)]) == 1
+    assert "[missing-narration]" in capsys.readouterr().out
+
+
+def test_build_rejects_zero_fps_from_the_script(tmp_path, capsys):
+    script = write_script(tmp_path, fps=0)
+    assert cli.main(["build", str(script), "--dry-run"]) == 2
+    assert "'fps'" in capsys.readouterr().err
+
+
+def test_build_rejects_quoted_subtitle_false(tmp_path, capsys):
+    scenes = [dict(SCENES[0], subtitle="false"), SCENES[1]]
+    assert cli.main(["build", str(write_script(tmp_path, scenes=scenes)), "--dry-run"]) == 2
+    assert "subtitle" in capsys.readouterr().err

@@ -1,0 +1,360 @@
+"""Preflight checks for ``script.json`` — the problems a render hides.
+
+``kr-shorts build`` stops on a broken script, but several mistakes stay quiet
+until the video is finished:
+
+* emoji and rare symbols are dropped from a subtitle without telling anyone,
+  so the burned caption (and the exported SRT) reads differently from the
+  script the creator wrote;
+* a duplicate scene ``id`` makes ``--audio-dir`` hand two scenes the same
+  narration file, so one scene plays another's voice;
+* a ``duration`` shorter than the renderer's minimum is silently clamped, so
+  the scene is longer on screen than the script says;
+* text that wraps to four lines on a 9:16 canvas covers the image;
+* a missing ``overlay``/``bgm`` file only surfaces when ffmpeg gets there.
+
+:func:`lint_script` reads the same file ``build`` reads and reports all of it
+without calling edge-tts, writing any file or rendering anything. ffmpeg only
+runs to measure narration files that ``audio_dir`` already points at, because
+that is how ``build`` gets the same lengths.
+
+Example::
+
+    from kr_shorts_kit import lint_script
+
+    report = lint_script("script.json")
+    print(report.ok, len(report.errors), len(report.warnings))
+    for issue in report.issues:
+        print(issue.format())
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional
+
+from .captions import CaptionScene, build_cues
+from .render import DEFAULT_SCENE_DURATION, MIN_SCENE_DURATION, RenderError, scene_duration
+from .script import Script, ScriptError, find_narration, load_script
+from .subtitle import find_unsupported_chars, wrap_korean_lines
+
+__all__ = [
+    "DEFAULT_CAPTION_WIDTH",
+    "DEFAULT_MAX_CAPTION_LINES",
+    "Issue",
+    "LintReport",
+    "lint_script",
+]
+
+#: Caption line width (Hangul characters; a space counts as 0.32) at which a
+#: cue is still comfortable to read on a phone. Beyond this a caption needs
+#: wrapping, which is what ``kr-shorts subtitles --wrap`` does.
+DEFAULT_CAPTION_WIDTH = 20
+
+#: How many wrapped lines a shorts subtitle may take before it starts to cover
+#: the image. Three lines on 9:16 is already a lot at a readable font size.
+DEFAULT_MAX_CAPTION_LINES = 2
+
+#: Levels an :class:`Issue` can carry.
+LEVELS = ("error", "warning")
+
+
+@dataclass(frozen=True)
+class Issue:
+    """One finding: an ``error`` fails a build, a ``warning`` is a judgement call."""
+
+    level: str
+    code: str
+    message: str
+    scene: Optional[int] = None
+    scene_id: str = ""
+
+    def __post_init__(self) -> None:
+        if self.level not in LEVELS:
+            raise ValueError(f"issue level must be one of {', '.join(LEVELS)}, not {self.level!r}")
+
+    def format(self) -> str:
+        """One log line: ``scene 02 (02): <message> [code]``."""
+        where = ""
+        if self.scene is not None:
+            where = f"scene {self.scene}"
+            if self.scene_id:
+                where += f" ({self.scene_id})"
+            where += ": "
+        return f"[{self.level}] {where}{self.message} [{self.code}]"
+
+    def as_dict(self) -> dict:
+        return {
+            "level": self.level,
+            "code": self.code,
+            "message": self.message,
+            "scene": self.scene,
+            "scene_id": self.scene_id,
+        }
+
+
+@dataclass
+class LintReport:
+    """What :func:`lint_script` found, plus the numbers a plan would show."""
+
+    path: Path
+    title: str = ""
+    ratio: str = ""
+    scene_count: int = 0
+    cue_count: int = 0
+    estimated_duration: float = 0.0
+    issues: list[Issue] = field(default_factory=list)
+
+    @property
+    def errors(self) -> list[Issue]:
+        return [issue for issue in self.issues if issue.level == "error"]
+
+    @property
+    def warnings(self) -> list[Issue]:
+        return [issue for issue in self.issues if issue.level == "warning"]
+
+    @property
+    def ok(self) -> bool:
+        """True when nothing in this script would fail a build."""
+        return not self.errors
+
+    def as_dict(self) -> dict:
+        return {
+            "path": str(self.path),
+            "title": self.title,
+            "ratio": self.ratio,
+            "scene_count": self.scene_count,
+            "cue_count": self.cue_count,
+            "estimated_duration": self.estimated_duration,
+            "ok": self.ok,
+            "errors": len(self.errors),
+            "warnings": len(self.warnings),
+            "issues": [issue.as_dict() for issue in self.issues],
+        }
+
+
+def _raw_scenes(path: Path) -> list[dict]:
+    """The untrimmed scene objects, so dropped characters can still be named.
+
+    :func:`~kr_shorts_kit.script.load_script` cleans ``text`` on the way in;
+    the lint needs the text before that to say *what* was removed.
+    """
+    try:
+        data: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # pragma: no cover - load_script ran first
+        return []
+    scenes = data.get("scenes") if isinstance(data, dict) else None
+    if not isinstance(scenes, list):
+        return []
+    return [scene if isinstance(scene, dict) else {} for scene in scenes]
+
+
+def _unique(chars: list[str]) -> list[str]:
+    seen: list[str] = []
+    for ch in chars:
+        if ch not in seen:
+            seen.append(ch)
+    return seen
+
+
+def _quote(text: str, limit: int = 60) -> str:
+    flat = " ".join(text.split())
+    if len(flat) > limit:
+        flat = flat[: limit - 1] + "…"
+    return f'"{flat}"'
+
+
+def _scene_seconds(scene, audio: Optional[Path], *, tail_pad: float) -> float:
+    """Length of one scene on the build timeline.
+
+    With ``--audio-dir`` the narration exists, so its real length is read the
+    way ``build`` reads it (an ffmpeg probe). Without it the narration has not
+    been synthesised yet and a scene without ``duration`` counts as the 3 s
+    default, exactly as ``build --dry-run`` reports it.
+    """
+    if audio is None:
+        return scene_duration(scene, tail_pad=tail_pad)
+    try:
+        return scene_duration(CaptionScene(text="", duration=scene.duration, audio=audio), tail_pad=tail_pad)
+    except RenderError:  # unreadable audio: still report a length, not a crash
+        fallback = scene.duration if scene.duration is not None else DEFAULT_SCENE_DURATION
+        return max(MIN_SCENE_DURATION, round(float(fallback), 3))
+
+
+def _check_characters(index: int, scene_id: str, raw: dict, cleaned: str) -> list[Issue]:
+    dropped: list[str] = []
+    fields: list[str] = []
+    for name in ("text", "narration", "badge"):
+        value = raw.get(name)
+        if not isinstance(value, str):
+            continue
+        found = find_unsupported_chars(value)
+        if found:
+            fields.append(name)
+            dropped.extend(found)
+    if not dropped:
+        return []
+    chars = _unique(dropped)
+    shown = " ".join(chars[:6]) + (" …" if len(chars) > 6 else "")
+    noun = "character" if len(chars) == 1 else "characters"
+    message = (
+        f"{'/'.join(fields)} loses {len(chars)} {noun} a Korean font may not draw ({shown})"
+    )
+    if "text" in fields and cleaned:
+        message += f"; the subtitle will read {_quote(cleaned)}"
+    return [Issue("warning", "unsupported-chars", message, scene=index, scene_id=scene_id)]
+
+
+def lint_script(
+    path: str | Path,
+    *,
+    check_files: bool = True,
+    audio_dir: Optional[str | Path] = None,
+    caption_width: float = DEFAULT_CAPTION_WIDTH,
+    max_caption_lines: int = DEFAULT_MAX_CAPTION_LINES,
+) -> LintReport:
+    """Check one ``script.json`` and return every issue found.
+
+    Parameters
+    ----------
+    path:
+        The script to check. Structural errors (bad JSON, no scenes, a bad
+        ratio) raise :class:`~kr_shorts_kit.script.ScriptError`, exactly as
+        ``build`` reports them; everything the build would let through is
+        returned as an :class:`Issue`.
+    check_files:
+        Check that ``image``, ``overlay`` and ``bgm`` files exist. ``False``
+        lints a script before its media is rendered. ``audio_dir`` is checked
+        either way, because passing it is an explicit request.
+    audio_dir:
+        Folder the narration is taken from with ``--audio-dir``; every scene
+        then needs ``<id>.mp3/.wav/.m4a`` there.
+    caption_width, max_caption_lines:
+        A subtitle whose text wraps to more than ``max_caption_lines`` lines
+        at ``caption_width`` Hangul characters per line is reported as too
+        long for the canvas.
+
+    Returns
+    -------
+    LintReport
+        With ``issues`` (errors and warnings), ``cue_count`` and
+        ``estimated_duration`` on the same timeline ``build`` would use.
+    """
+    if caption_width <= 0:
+        raise ValueError("caption_width must be positive")
+    if max_caption_lines < 1:
+        raise ValueError("max_caption_lines must be at least 1")
+
+    path = Path(path)
+    script: Script = load_script(path)  # ScriptError propagates: nothing to lint
+    raw_scenes = _raw_scenes(path)
+
+    report = LintReport(
+        path=script.path,
+        title=script.title,
+        ratio=script.ratio,
+        scene_count=len(script.scenes),
+    )
+    issues = report.issues
+
+    seen_ids: dict[str, int] = {}
+    audio_root = Path(audio_dir) if audio_dir is not None else None
+    total = 0.0
+
+    for index, scene in enumerate(script.scenes, start=1):
+        raw = raw_scenes[index - 1] if index - 1 < len(raw_scenes) else {}
+        audio = find_narration(scene.id, audio_root) if audio_root is not None else None
+        total += _scene_seconds(scene, audio, tail_pad=script.tail_pad)
+
+        if scene.id in seen_ids:
+            issues.append(
+                Issue(
+                    "error",
+                    "duplicate-id",
+                    f"id {scene.id!r} is already used by scene {seen_ids[scene.id]}; "
+                    "a scene id names its narration file, so --audio-dir would give "
+                    "both scenes the same voice",
+                    scene=index,
+                    scene_id=scene.id,
+                )
+            )
+        else:
+            seen_ids[scene.id] = index
+
+        issues.extend(_check_characters(index, scene.id, raw, scene.text))
+
+        if scene.duration is not None and scene.duration < MIN_SCENE_DURATION:
+            issues.append(
+                Issue(
+                    "warning",
+                    "clamped-duration",
+                    f"duration {scene.duration:g}s is below the {MIN_SCENE_DURATION:g}s "
+                    f"minimum; it will render as {MIN_SCENE_DURATION:g}s",
+                    scene=index,
+                    scene_id=scene.id,
+                )
+            )
+
+        if scene.subtitle and scene.text:
+            lines = len(wrap_korean_lines(scene.text, caption_width).split("\n"))
+            if lines > max_caption_lines:
+                issues.append(
+                    Issue(
+                        "warning",
+                        "caption-overflow",
+                        f"subtitle wraps to {lines} lines at {caption_width:g} characters "
+                        f"(limit {max_caption_lines}) and will cover the image; split the "
+                        "scene or shorten the text",
+                        scene=index,
+                        scene_id=scene.id,
+                    )
+                )
+
+        if check_files:
+            if not scene.image.exists():
+                issues.append(
+                    Issue(
+                        "error",
+                        "missing-image",
+                        f"image not found: {scene.image}",
+                        scene=index,
+                        scene_id=scene.id,
+                    )
+                )
+            if scene.overlay is not None and not scene.overlay.exists():
+                issues.append(
+                    Issue(
+                        "warning",
+                        "missing-overlay",
+                        f"overlay not found: {scene.overlay} (it is skipped silently; "
+                        "the burned subtitle is used instead)",
+                        scene=index,
+                        scene_id=scene.id,
+                    )
+                )
+
+    if audio_root is not None:
+        # --audio-dir is an explicit request, so it is checked even with
+        # check_files=False: a scene without narration stops the build.
+        for index, scene in enumerate(script.scenes, start=1):
+            if find_narration(scene.id, audio_root) is not None:
+                continue
+            issues.append(
+                Issue(
+                    "error",
+                    "missing-narration",
+                    f"--audio-dir has no {scene.id}.mp3/.wav/.m4a in {audio_root}; "
+                    "the build stops on this scene",
+                    scene=index,
+                    scene_id=scene.id,
+                )
+            )
+
+    if check_files and script.bgm is not None and not script.bgm.exists():
+        issues.append(Issue("error", "missing-bgm", f"bgm not found: {script.bgm}"))
+
+    report.cue_count = len(build_cues(script.scenes, tail_pad=script.tail_pad))
+    report.estimated_duration = round(total, 3)
+    return report
