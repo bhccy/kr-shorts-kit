@@ -1,6 +1,6 @@
 """kr-shorts-kit — Korean Shorts & Reels video pipeline for Python.
 
-The package is split into four small modules that can be used on their own:
+The package is split into small modules that can be used on their own:
 
 * :mod:`kr_shorts_kit.subtitle` — emoji-safe text, Korean word wrapping,
   overlay PNGs (1080x1920 / 1080x1350).
@@ -9,6 +9,7 @@ The package is split into four small modules that can be used on their own:
 * :mod:`kr_shorts_kit.render` — per-clip fade in/out, concat, BGM mixing.
 * :mod:`kr_shorts_kit.captions` — SRT / WebVTT export on the same timeline.
 * :mod:`kr_shorts_kit.lint` — preflight check for ``script.json``.
+* :mod:`kr_shorts_kit.preview` — still-frame previews with Pillow only.
 * :mod:`kr_shorts_kit.cli` — the ``kr-shorts`` command line.
 
 Quick start::
@@ -27,11 +28,15 @@ Quick start::
 
     report = lint_script("script.json")           # no ffmpeg, no network
     print(report.ok, [issue.code for issue in report.issues])
+
+    from kr_shorts_kit import render_preview
+
+    frame = render_preview(script.scenes[0], ratio=script.ratio)  # PIL image
 """
 
 from __future__ import annotations
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 from .captions import (  # noqa: E402
     CaptionScene,
@@ -44,9 +49,16 @@ from .captions import (  # noqa: E402
 )
 from .render import BuildResult, RenderScene, build_video, scene_duration  # noqa: E402
 from .lint import Issue, LintReport, lint_script  # noqa: E402
+from .preview import (  # noqa: E402
+    PreviewError,
+    fit_image,
+    render_preview,
+    save_preview,
+)
 from .script import Scene, Script, ScriptError, find_narration, load_script  # noqa: E402
 from .subtitle import (  # noqa: E402
     RATIO_SIZES,
+    SUBTITLE_POSITIONS,
     render_overlay,
     save_overlay,
     strip_unsupported_chars,
@@ -57,11 +69,13 @@ from .tts import synthesize, normalize_sentence_audio  # noqa: E402
 __all__ = [
     "__version__",
     "RATIO_SIZES",
+    "SUBTITLE_POSITIONS",
     "BuildResult",
     "CaptionScene",
     "Cue",
     "Issue",
     "LintReport",
+    "PreviewError",
     "RenderScene",
     "Scene",
     "Script",
@@ -69,12 +83,15 @@ __all__ = [
     "build_cues",
     "build_video",
     "find_narration",
+    "fit_image",
     "lint_script",
     "load_script",
     "normalize_sentence_audio",
     "render_overlay",
+    "render_preview",
     "resolve_caption_output",
     "save_overlay",
+    "save_preview",
     "scene_duration",
     "strip_unsupported_chars",
     "synthesize",

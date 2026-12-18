@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -181,3 +182,123 @@ def test_scene_spoken_text_falls_back_to_text():
     scene = Scene(text="자막 문장", image="a.jpg")
     assert scene.spoken_text == "자막 문장"
     assert Scene(text="자막", image="a.jpg", narration="읽는 문장").spoken_text == "읽는 문장"
+
+
+def write_raw(tmp_path, text: str, *, encoding: str = "utf-8") -> Path:
+    path = tmp_path / "raw_script.json"
+    path.write_text(text, encoding=encoding)
+    return path
+
+
+def test_utf8_bom_script_is_read(tmp_path):
+    # Windows Notepad saves UTF-8 with a BOM; it used to fail as "not valid JSON".
+    path = tmp_path / "bom.json"
+    data = {"title": "보멍", "scenes": [SCENE]}
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8-sig")
+    script = load_script(path)
+    assert script.title == "보멍"
+    assert script.scenes[0].text == "첫 장면입니다."
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def test_non_utf8_script_is_rejected(tmp_path):
+    # A CP949/EUC-KR save from an old Korean Windows editor.
+    path = tmp_path / "cp949.json"
+    path.write_bytes(json.dumps({"title": "제목", "scenes": [SCENE]}, ensure_ascii=False).encode("cp949"))
+    with pytest.raises(ScriptError) as excinfo:
+        load_script(path)
+    assert "not UTF-8" in str(excinfo.value)
+
+
+def test_boolean_duration_is_rejected(tmp_path):
+    # ``float(True)`` is 1.0: a stray flag used to become a one-second scene.
+    path = write_script(tmp_path, [dict(SCENE, duration=True)])
+    with pytest.raises(ScriptError) as excinfo:
+        load_script(path)
+    assert "scene 1 'duration' must be a number" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "raw,message",
+    [
+        ('{"title": "t", "fps": NaN, "scenes": [{"text": "가", "image": "a.jpg"}]}', "not valid JSON"),
+        ('{"title": "t", "fade": Infinity, "scenes": [{"text": "가", "image": "a.jpg"}]}', "not valid JSON"),
+        ('{"title": "t", "tail_pad": -Infinity, "scenes": [{"text": "가", "image": "a.jpg"}]}', "not valid JSON"),
+        ('{"title": "t", "fps": 1e999, "scenes": [{"text": "가", "image": "a.jpg"}]}', "'fps' must be a finite number"),
+        ('{"title": "t", "fade": 1e999, "scenes": [{"text": "가", "image": "a.jpg"}]}', "'fade' must be a finite number"),
+        ('{"title": "t", "bgm_volume": 1e999, "scenes": [{"text": "가", "image": "a.jpg"}]}', "'bgm_volume'"),
+        ('{"title": "t", "scenes": [{"text": "가", "image": "a.jpg", "duration": 1e999}]}', "'duration' must be a finite number"),
+        ('{"title": "t", "scenes": [{"text": "가", "image": "a.jpg", "duration": "1e999"}]}', "'duration' must be a finite number"),
+    ],
+)
+def test_non_finite_numbers_are_script_errors(tmp_path, raw, message):
+    # NaN/Infinity literals and overflowing numbers used to reach int()/
+    # ffmpeg as a traceback instead of a clean script error (exit 2).
+    path = write_raw(tmp_path, raw)
+    with pytest.raises(ScriptError) as excinfo:
+        load_script(path)
+    assert message in str(excinfo.value)
+
+
+def test_non_finite_top_level_numbers_are_script_errors(tmp_path):
+    for field in ("fps", "fade", "tail_pad"):
+        path = write_raw(
+            tmp_path,
+            '{"title": "t", "%s": 1e999, "scenes": [{"text": "가", "image": "a.jpg"}]}' % field,
+        )
+        with pytest.raises(ScriptError) as excinfo:
+            load_script(path)
+        assert f"'{field}' must be a finite number" in str(excinfo.value)
+
+
+def test_subtitle_position_defaults_to_bottom(tmp_path):
+    script = load_script(write_script(tmp_path))
+    assert script.subtitle_position == "bottom"
+    assert script.scenes[0].subtitle_position is None
+
+
+@pytest.mark.parametrize("position", ["top", "center", "bottom"])
+def test_subtitle_position_is_read(tmp_path, position):
+    path = write_script(
+        tmp_path,
+        [dict(SCENE, subtitle_position=position)],
+        subtitle_position=position,
+    )
+    script = load_script(path)
+    assert script.subtitle_position == position
+    assert script.scenes[0].subtitle_position == position
+
+
+def test_scene_subtitle_position_can_be_null(tmp_path):
+    path = write_script(tmp_path, [dict(SCENE, subtitle_position=None)], subtitle_position="top")
+    script = load_script(path)
+    assert script.subtitle_position == "top"
+    assert script.scenes[0].subtitle_position is None
+
+
+@pytest.mark.parametrize("position", ["middle", "", 3, True])
+def test_bad_subtitle_position_is_rejected(tmp_path, position):
+    path = write_script(tmp_path, [SCENE], subtitle_position=position)
+    with pytest.raises(ScriptError) as excinfo:
+        load_script(path)
+    assert "'subtitle_position' must be one of top, center, bottom" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("position", ["upper", "", 1])
+def test_bad_scene_subtitle_position_is_rejected(tmp_path, position):
+    path = write_script(tmp_path, [dict(SCENE, subtitle_position=position)])
+    with pytest.raises(ScriptError) as excinfo:
+        load_script(path)
+    message = str(excinfo.value)
+    assert "scene 1 'subtitle_position' must be one of" in message
+    assert "not " in message
+
+
+def test_version_matches_pyproject():
+    import re
+    from kr_shorts_kit import __version__
+
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    match = re.search(r'^version = "([^"]+)"', pyproject.read_text(encoding="utf-8"), re.MULTILINE)
+    assert match is not None
+    assert match.group(1) == __version__

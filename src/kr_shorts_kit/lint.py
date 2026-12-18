@@ -10,6 +10,8 @@ until the video is finished:
   narration file, so one scene plays another's voice;
 * a ``duration`` shorter than the renderer's minimum is silently clamped, so
   the scene is longer on screen than the script says;
+* an explicit ``duration`` shorter than the narration cuts the sentence off
+  mid-word (``--audio-dir`` tells lint how long the voice really is);
 * text that wraps to four lines on a 9:16 canvas covers the image;
 * a missing ``overlay``/``bgm`` file only surfaces when ffmpeg gets there.
 
@@ -35,8 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from .captions import CaptionScene, build_cues
-from .render import DEFAULT_SCENE_DURATION, MIN_SCENE_DURATION, RenderError, scene_duration
+from .captions import build_cues
+from .render import MIN_SCENE_DURATION, RenderError, probe_duration, scene_duration
 from .script import Script, ScriptError, find_narration, load_script
 from .subtitle import find_unsupported_chars, wrap_korean_lines
 
@@ -142,7 +144,8 @@ def _raw_scenes(path: Path) -> list[dict]:
     the lint needs the text before that to say *what* was removed.
     """
     try:
-        data: Any = json.loads(path.read_text(encoding="utf-8"))
+        # utf-8-sig: a BOM saved by Windows Notepad must not hide the scenes.
+        data: Any = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):  # pragma: no cover - load_script ran first
         return []
     scenes = data.get("scenes") if isinstance(data, dict) else None
@@ -166,7 +169,17 @@ def _quote(text: str, limit: int = 60) -> str:
     return f'"{flat}"'
 
 
-def _scene_seconds(scene, audio: Optional[Path], *, tail_pad: float) -> float:
+def _audio_seconds(audio: Path) -> Optional[float]:
+    """Real length of a narration file, or ``None`` when ffmpeg cannot read it."""
+    try:
+        return probe_duration(audio)
+    except RenderError:
+        return None
+
+
+def _scene_seconds(
+    scene, audio_seconds: Optional[float], *, tail_pad: float
+) -> float:
     """Length of one scene on the build timeline.
 
     With ``--audio-dir`` the narration exists, so its real length is read the
@@ -174,13 +187,11 @@ def _scene_seconds(scene, audio: Optional[Path], *, tail_pad: float) -> float:
     been synthesised yet and a scene without ``duration`` counts as the 3 s
     default, exactly as ``build --dry-run`` reports it.
     """
-    if audio is None:
+    if audio_seconds is None:
         return scene_duration(scene, tail_pad=tail_pad)
-    try:
-        return scene_duration(CaptionScene(text="", duration=scene.duration, audio=audio), tail_pad=tail_pad)
-    except RenderError:  # unreadable audio: still report a length, not a crash
-        fallback = scene.duration if scene.duration is not None else DEFAULT_SCENE_DURATION
-        return max(MIN_SCENE_DURATION, round(float(fallback), 3))
+    if scene.duration is not None:
+        return max(MIN_SCENE_DURATION, round(float(scene.duration), 3))
+    return max(MIN_SCENE_DURATION, round(audio_seconds + tail_pad, 3))
 
 
 def _check_characters(index: int, scene_id: str, raw: dict, cleaned: str) -> list[Issue]:
@@ -261,12 +272,20 @@ def lint_script(
 
     seen_ids: dict[str, int] = {}
     audio_root = Path(audio_dir) if audio_dir is not None else None
+    probed: dict[Path, Optional[float]] = {}
     total = 0.0
+    #: How far narration may run past an explicit duration before it is cut.
+    truncation_tolerance = 0.05
 
     for index, scene in enumerate(script.scenes, start=1):
         raw = raw_scenes[index - 1] if index - 1 < len(raw_scenes) else {}
         audio = find_narration(scene.id, audio_root) if audio_root is not None else None
-        total += _scene_seconds(scene, audio, tail_pad=script.tail_pad)
+        audio_length: Optional[float] = None
+        if audio is not None:
+            if audio not in probed:
+                probed[audio] = _audio_seconds(audio)
+            audio_length = probed[audio]
+        total += _scene_seconds(scene, audio_length, tail_pad=script.tail_pad)
 
         if scene.id in seen_ids:
             issues.append(
@@ -292,6 +311,26 @@ def lint_script(
                     "clamped-duration",
                     f"duration {scene.duration:g}s is below the {MIN_SCENE_DURATION:g}s "
                     f"minimum; it will render as {MIN_SCENE_DURATION:g}s",
+                    scene=index,
+                    scene_id=scene.id,
+                )
+            )
+
+        if (
+            audio_length is not None
+            and scene.duration is not None
+            and audio_length > scene.duration + truncation_tolerance
+        ):
+            # pad_audio() trims narration to the scene duration, so an explicit
+            # duration shorter than the voice cuts the sentence off mid-word.
+            cut = audio_length - scene.duration
+            issues.append(
+                Issue(
+                    "warning",
+                    "narration-truncated",
+                    f"narration is {audio_length:.2f}s but duration is {scene.duration:g}s; "
+                    f"the last {cut:.2f}s of speech is cut off (set duration to at least "
+                    f"{audio_length:.2f}s or shorten the narration)",
                     scene=index,
                     scene_id=scene.id,
                 )

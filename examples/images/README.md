@@ -12,10 +12,12 @@
 ```bash
 kr-shorts build examples/sample_script.json --dry-run
 kr-shorts lint examples/sample_script.json --no-files   # 대본 점검 / lint the script
+kr-shorts preview examples/sample_script.json --scene 1 # 자막 포함 정지 화면 / still frame
 ```
 
 ---
 
 `../sample_script.json` expects five portrait images named `01.jpg` … `05.jpg`
 in this folder (1080x1920 recommended). Any photo works: the renderer scales and
-crops it to fill the canvas. Use `--dry-run` to inspect the plan without them.
+crops it to fill the canvas. Use `--dry-run` to inspect the plan without them,
+and `kr-shorts preview` to check the caption placement on a still frame.

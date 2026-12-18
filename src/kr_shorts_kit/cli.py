@@ -5,6 +5,7 @@
     kr-shorts build script.json --captions out.srt # video + exact-sync captions
     kr-shorts subtitles script.json -o out.srt     # SRT/VTT captions for upload
     kr-shorts lint script.json                     # check the script before rendering
+    kr-shorts preview script.json --scene 1        # still frame with the subtitle
     kr-shorts check-font                           # is a Hangul font installed?
 
 Exit codes: ``0`` success, ``1`` lint found problems, ``2`` bad
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import sys
 import tempfile
@@ -31,12 +33,14 @@ from .captions import (
     write_captions,
 )
 from .lint import DEFAULT_CAPTION_WIDTH, DEFAULT_MAX_CAPTION_LINES, lint_script
+from .preview import PREVIEW_EXTENSIONS, PreviewError, save_preview
 from .render import (
     DEFAULT_BGM_VOLUME,
     DEFAULT_FADE,
     DEFAULT_FPS,
     DEFAULT_TAIL_PAD,
     RATIO_PRESETS,
+    RenderError,
     RenderScene,
     build_video,
     dry_run_report,
@@ -189,6 +193,35 @@ def build_parser() -> argparse.ArgumentParser:
     lint.add_argument("--strict", action="store_true", help="exit 1 on warnings too (for CI)")
     lint.add_argument("--json", action="store_true", help="print the report as JSON")
 
+    preview = sub.add_parser(
+        "preview",
+        help="render still frames (image + subtitle) without ffmpeg or TTS",
+    )
+    preview.add_argument("script", type=Path, help="path to script.json")
+    preview.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="an image file (.png/.jpg, one scene) or a folder (default: output/previews/)",
+    )
+    preview.add_argument(
+        "--scene",
+        type=int,
+        metavar="N",
+        help="1-based scene number to preview (default: every scene)",
+    )
+    preview.add_argument(
+        "--ratio",
+        choices=sorted(RATIO_SIZES),
+        help="canvas preset (default: from script.json, else 9:16)",
+    )
+    preview.add_argument("--font", type=Path, help="path to a Korean .ttf/.otf for subtitles")
+    preview.add_argument(
+        "--no-subtitles", action="store_true", help="do not draw the subtitle overlay"
+    )
+    preview.add_argument("--json", action="store_true", help="print the written paths as JSON")
+    preview.add_argument("-q", "--quiet", action="store_true", help="only print the written paths")
+
     return parser
 
 
@@ -211,13 +244,14 @@ def _render_scenes(
         overlay_path: Optional[Path] = None
         if scene.overlay is not None:
             overlay_path = scene.overlay
-        elif subtitles and scene.text:
+        elif subtitles and scene.subtitle and scene.text:
             overlay_path = work_dir / f"overlay_{index:03d}.png"
             render_overlay(
                 scene.text,
                 ratio=script.ratio,
                 badge=scene.badge,
                 font_path=font,
+                position=scene.subtitle_position or script.subtitle_position,
             ).save(overlay_path)
 
         audio_path: Optional[Path] = None
@@ -292,10 +326,10 @@ def _cmd_build(args: argparse.Namespace) -> int:
     if fps <= 0:
         _eprint("[error] --fps must be a positive frame rate")
         return 2
-    if fade < 0:
+    if not math.isfinite(fade) or fade < 0:
         _eprint("[error] --fade must be zero or a positive number of seconds")
         return 2
-    if not 0 <= bgm_volume <= 1:
+    if not math.isfinite(bgm_volume) or not 0 <= bgm_volume <= 1:
         _eprint("[error] --bgm-volume must be between 0 and 1")
         return 2
 
@@ -333,16 +367,20 @@ def _cmd_build(args: argparse.Namespace) -> int:
             )
             for scene in script.scenes
         ]
-        report = dry_run_report(
-            scenes,
-            output,
-            ratio=script.ratio,
-            fps=fps,
-            fade=fade,
-            tail_pad=script.tail_pad,
-            bgm=script.bgm,
-            bgm_volume=bgm_volume,
-        )
+        try:
+            report = dry_run_report(
+                scenes,
+                output,
+                ratio=script.ratio,
+                fps=fps,
+                fade=fade,
+                tail_pad=script.tail_pad,
+                bgm=script.bgm,
+                bgm_volume=bgm_volume,
+            )
+        except RenderError as exc:  # e.g. --audio-dir points at an unreadable file
+            _eprint(f"[error] {exc}")
+            return 4
         report.update(
             {
                 "script": str(script.path),
@@ -350,9 +388,16 @@ def _cmd_build(args: argparse.Namespace) -> int:
                 "voice": voice,
                 "rate": rate,
                 "subtitles": not args.no_subtitles,
+                "subtitle_position": script.subtitle_position,
                 "tts": args.audio_dir is None,
             }
         )
+        if args.audio_dir is not None:
+            report["missing_narration"] = [
+                scene.id
+                for scene in script.scenes
+                if find_narration(scene.id, args.audio_dir) is None
+            ]
         if caption_path is not None:
             report["captions"] = {
                 "path": str(caption_path),
@@ -367,6 +412,10 @@ def _cmd_build(args: argparse.Namespace) -> int:
                 f"[plan] {len(script.scenes)} scenes, {report['total_duration']}s, "
                 f"{report['size'][0]}x{report['size'][1]} @ {fps}fps"
             )
+            if report.get("missing_narration"):
+                print(
+                    "[plan] missing narration: " + ", ".join(report["missing_narration"])
+                )
             if caption_path is not None:
                 print(f"[plan] captions: {caption_path} ({caption_format})")
             for scene in report["scenes"]:
@@ -390,7 +439,12 @@ def _cmd_build(args: argparse.Namespace) -> int:
             rate=rate,
             progress=not args.quiet,
         )
-    except (ScriptError, TTSError) as exc:
+    except ScriptError as exc:
+        # A missing --audio-dir narration file is an input problem, not a
+        # TTS failure: report it with the other bad-script errors (exit 2).
+        _eprint(f"[error] {exc}")
+        return 2
+    except TTSError as exc:
         _eprint(f"[error] {exc}")
         return 3
     except Exception as exc:  # noqa: BLE001 - surfaced as a render failure
@@ -567,6 +621,100 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     return 0
 
 
+def _safe_component(text: str, fallback: str) -> str:
+    """File-name-safe piece of a scene id (keeps Hangul, letters, digits, _-)."""
+    cleaned = "".join(ch for ch in text if ch.isalnum() or ch in "_-")
+    return cleaned or fallback
+
+
+def _cmd_preview(args: argparse.Namespace) -> int:
+    try:
+        script = load_script(args.script)
+    except ScriptError as exc:
+        _eprint(f"[error] {exc}")
+        return 2
+
+    ratio = args.ratio or script.ratio
+    total = len(script.scenes)
+    if args.scene is not None:
+        if not 1 <= args.scene <= total:
+            _eprint(f"[error] --scene {args.scene} is out of range (this script has {total} scene(s))")
+            return 2
+        indexes = [args.scene]
+    else:
+        indexes = list(range(1, total + 1))
+
+    output = args.output
+    targets: list[tuple[int, Path]] = []
+    if output is not None and not output.is_dir() and output.suffix.lower() in PREVIEW_EXTENSIONS:
+        if len(indexes) != 1:
+            _eprint(
+                "[error] -o PATH ending in an image suffix writes one scene; "
+                "pass --scene N or a folder path"
+            )
+            return 2
+        targets = [(indexes[0], output)]
+    else:
+        if output is not None and output.suffix and not output.is_dir():
+            _eprint(
+                f"[error] unsupported preview extension {output.suffix!r}; "
+                "use .png/.jpg/.jpeg or a folder path without a suffix"
+            )
+            return 2
+        folder = output if output is not None else Path("output") / "previews"
+        for index in indexes:
+            scene = script.scenes[index - 1]
+            name = _safe_component(scene.id, f"{index:02d}")
+            targets.append((index, folder / f"{script.slug}_{name}.png"))
+
+    width, height = RATIO_SIZES[ratio]
+    for index, _ in targets:
+        image = script.scenes[index - 1].image
+        # A still preview needs the image only; a missing bgm/overlay does not
+        # stop it (build checks those).
+        if not image.exists():
+            _eprint(f"[error] {script.path}: scene {index} image not found: {image}")
+            return 2
+    written: list[dict] = []
+    try:
+        for index, path in targets:
+            scene = script.scenes[index - 1]
+            save_preview(
+                scene,
+                path,
+                ratio=ratio,
+                font_path=args.font,
+                subtitles=not args.no_subtitles,
+                position=scene.subtitle_position or script.subtitle_position,
+            )
+            written.append({"scene": index, "id": scene.id, "path": str(path)})
+    except (PreviewError, OSError) as exc:
+        _eprint(f"[error] {exc}")
+        return 4
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "ratio": ratio,
+                    "size": [width, height],
+                    "previews": written,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    elif args.quiet:
+        for item in written:
+            print(item["path"])
+    else:
+        for item in written:
+            print(
+                f"preview: {item['path']}  (scene {item['scene']} ({item['id']}), {width}x{height})"
+            )
+    return 0
+
+
 def _cmd_check_font(args: argparse.Namespace) -> int:
     font = Path(args.font) if args.font else find_korean_font()
     font_ok = bool(font and Path(font).exists())
@@ -622,6 +770,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_subtitles(args)
     if args.command == "lint":
         return _cmd_lint(args)
+    if args.command == "preview":
+        return _cmd_preview(args)
     if args.command == "check-font":
         return _cmd_check_font(args)
     parser.error(f"unknown command: {args.command}")  # pragma: no cover

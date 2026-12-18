@@ -142,6 +142,19 @@ class TestOverlay:
         with pytest.raises(ValueError):
             render_overlay("문장", ratio="1:1")
 
+    def test_unknown_position_is_rejected(self):
+        # "middle" used to fall through to bottom without telling anyone.
+        with pytest.raises(ValueError) as excinfo:
+            render_overlay("문장", position="middle")
+        assert "top, center, bottom" in str(excinfo.value)
+
+    def test_all_positions_render(self):
+        from kr_shorts_kit.subtitle import SUBTITLE_POSITIONS
+
+        assert SUBTITLE_POSITIONS == ("top", "center", "bottom")
+        for position in SUBTITLE_POSITIONS:
+            assert render_overlay("문장", position=position).getbbox() is not None
+
     def test_font_optional(self):
         # No Hangul font on a bare CI box: rendering must still succeed.
         assert find_unsupported_chars("자막") == []

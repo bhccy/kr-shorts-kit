@@ -6,8 +6,8 @@
 한국어 쇼츠·릴스 영상을 **대본 JSON + 이미지 폴더**만으로 뽑아내는 파이프라인 CLI입니다.
 `edge-tts` 한국어 내레이션, 깨지지 않는 자막(이모지 필터 + 어절 단위 줄바꿈), 클립별 안정적인
 페이드 전환, 13% 볼륨의 BGM 자동 루프·믹싱을 한 줄 명령으로 처리하고, 영상과 같은 타임라인의
-자막 파일(SRT/VTT)까지 함께 뽑습니다. 렌더를 걸기 전에 대본을 점검하는 `kr-shorts lint`도
-들어 있습니다.
+자막 파일(SRT/VTT)까지 함께 뽑습니다. 렌더를 걸기 전에 대본을 점검하는 `kr-shorts lint`와
+ffmpeg 없이 한 장면을 정지 화면으로 미리 보는 `kr-shorts preview`도 들어 있습니다.
 
 ```bash
 kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp3
@@ -34,12 +34,13 @@ kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp
 
 - **대본 하나로 영상 완성** — `script.json`의 장면마다 이미지·자막·배지·길이를 지정
 - **한국어 TTS** — `edge-tts` (`ko-KR-SunHiNeural` 기본, `--rate=-7%`로 차분하게), 재시도 포함
-- **자막 자동 생성** — Pillow로 투명 PNG 오버레이(스크림·외곽선·배지)를 만들어 ffmpeg로 합성
+- **자막 자동 생성** — Pillow로 투명 PNG 오버레이(스크림·외곽선·배지)를 만들어 ffmpeg로 합성. `subtitle_position`으로 자막을 위·가운데·아래에 둘 수 있음
 - **자막 파일 내보내기** — 영상과 같은 타임라인의 SRT/VTT를 내보내 유튜브 자동 자막 대신 올리거나 CapCut·프리미어에서 다시 편집 (`build --captions`로 렌더와 동시에 뽑으면 큐 시간이 영상과 정확히 일치)
-- **렌더 전 점검** — `kr-shorts lint`가 이모지 때문에 사라질 글자, 겹친 장면 `id`, 화면을 덮는 자막, 없는 파일을 ffmpeg 없이 미리 잡음
+- **렌더 전 미리보기** — `kr-shorts preview`가 ffmpeg·TTS 없이 장면 이미지와 자막·배지를 Pillow만으로 합쳐 정지 화면(PNG/JPG)으로 저장
+- **렌더 전 점검** — `kr-shorts lint`가 이모지 때문에 사라질 글자, 겹친 장면 `id`, 화면을 덮는 자막, `duration`보다 길어 잘리는 내레이션, 없는 파일을 미리 잡음
 - **두 가지 프리셋** — 9:16 / 4:5, 어떤 비율의 이미지든 `scale`+`crop`으로 꽉 차게
 - **드라이런** — 네트워크·ffmpeg 없이 `--dry-run`으로 장면·길이·누락 파일만 확인
-- **오프라인 테스트 178개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
+- **오프라인 테스트 266개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
 
 ## 설치
 
@@ -66,7 +67,7 @@ pip install -e ".[dev]"
 
 ```bash
 kr-shorts check-font
-# kr-shorts 0.4.0 (Python 3.12.4)
+# kr-shorts 0.5.0 (Python 3.12.4)
 # ffmpeg : /.../imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2
 # font   : /usr/share/fonts/truetype/nanum/NanumGothic.ttf
 # overlay: OK
@@ -128,6 +129,7 @@ done: out.mp4  (1080x1920, 18.3s, 5 scenes)
 kr-shorts build <script.json> [options]
 kr-shorts subtitles <script.json> [options]
 kr-shorts lint <script.json> [options]
+kr-shorts preview <script.json> [options]
 kr-shorts check-font [--font PATH] [--json]
 kr-shorts --version
 ```
@@ -154,6 +156,9 @@ kr-shorts --version
 | `-q, --quiet` | 결과 경로만 출력 |
 
 종료 코드: `0` 성공 · `1` `lint`가 문제를 찾음 · `2` 대본/인자 오류 · `3` 내레이션(TTS) 실패 · `4` 렌더 실패.
+`build --dry-run` 계획 JSON에는 `subtitle_position`이 들어가고, `--audio-dir`를 함께 주면
+빠진 내레이션 id 목록(`missing_narration`)이 추가됩니다. `--audio-dir`에 없는 내레이션 파일이
+있으면 실제 `build`는 렌더 전에 종료 코드 `2`로 멈춥니다.
 
 ## 렌더 전 점검 — `kr-shorts lint`
 
@@ -189,6 +194,7 @@ lint: script.json  (12월 청년 혜택 3가지, 9:16)
 | `clamped-duration` | 경고 | `duration`이 0.6초 미만이라 0.6초로 늘어남 |
 | `caption-overflow` | 경고 | 자막이 `--caption-width`(기본 20자)에서 `--max-caption-lines`(기본 2줄)를 넘어 화면을 덮음 |
 | `missing-overlay` | 경고 | `overlay` PNG가 없어 자막 없이 그냥 진행됨 |
+| `narration-truncated` | 경고 | `--audio-dir`의 내레이션이 장면 `duration`보다 길어 문장 끝이 잘림 |
 
 | 옵션 | 설명 |
 | --- | --- |
@@ -204,6 +210,46 @@ lint: script.json  (12월 청년 혜택 3가지, 9:16)
 `--audio-dir`의 내레이션 실제 길이 + `tail_pad` → 3초 기본. 그래서 `--audio-dir`를 주면 예상
 길이가 실제 렌더와 거의 같고, TTS로 내레이션을 새로 만들 때는 아직 길이가 없으므로 `duration`이
 없는 장면이 3초로 계산됩니다(`build --dry-run`과 같은 결과).
+
+`--audio-dir`를 주면 내레이션 파일의 실제 길이를 ffmpeg로 재어, 장면 `duration`보다 길면
+`narration-truncated` 경고를 냅니다. 렌더는 내레이션을 장면 길이에 맞춰 자르므로(`atrim`),
+이때는 문장 끝이 조용히 잘립니다 — `duration`을 내레이션 길이 이상으로 늘리거나 내레이션을
+줄이라고 알려 줍니다.
+
+## 렌더 전 미리보기 — `kr-shorts preview`
+
+전체 렌더는 TTS와 ffmpeg를 거쳐야 해서, 자막이 쇼츠 하단 UI에 가리는지·배지가 너무 긴지
+확인하기에는 느립니다. `preview`는 장면 이미지를 ffmpeg와 같은 방식(`scale`+중앙 `crop`,
+EXIF 회전 반영)으로 캔버스에 맞추고, `build`가 굽는 것과 같은 자막·배지 오버레이(또는 장면의
+`overlay` PNG)를 Pillow만으로 합쳐 정지 화면으로 저장합니다. 네트워크도 ffmpeg도 필요 없습니다.
+
+```bash
+kr-shorts preview script.json                     # 모든 장면 → output/previews/<제목>_01.png …
+kr-shorts preview script.json --scene 2           # 두 번째 장면만
+kr-shorts preview script.json --scene 2 -o shot.jpg
+kr-shorts preview script.json -o previews/ --ratio 4:5
+kr-shorts preview script.json --scene 1 -q --json  # 기계용 JSON
+```
+
+```text
+preview: output/previews/산책_코스_01.png  (scene 1 (01), 1080x1920)
+preview: output/previews/산책_코스_02.png  (scene 2 (02), 1080x1920)
+```
+
+| 옵션 | 설명 |
+| --- | --- |
+| `-o, --output PATH` | 이미지 파일(`.png`/`.jpg`/`.jpeg`, 장면 하나) 또는 폴더(기본: `output/previews/`) |
+| `--scene N` | 1부터 세는 장면 번호. 없으면 모든 장면 |
+| `--ratio {9:16,4:5}` | 캔버스 프리셋 (대본 값보다 우선) |
+| `--font PATH` | 자막용 한글 폰트 지정 |
+| `--no-subtitles` | 자막 오버레이를 그리지 않음 (장면 `overlay`는 그대로 적용) |
+| `--json` | 저장한 경로 목록을 JSON으로 출력 |
+| `-q, --quiet` | 저장한 경로만 출력 |
+
+`-o`에 이미지 확장자가 붙으면 장면 하나만 저장하고(`--scene` 필요), 폴더·확장자 없음이면
+`<제목>_<장면 id>.png`로 저장합니다. `"subtitle": false` 장면은 미리보기에서도 자막이 빠지고,
+자막 위치는 장면 `subtitle_position` → 최상위 `subtitle_position` → `bottom` 순서로 정합니다.
+종료 코드는 `0` 성공 · `2` 대본/인자 오류(없는 이미지 포함) · `4` 이미지를 읽거나 쓰지 못함.
 
 ## 자막 파일 내보내기 (SRT · VTT)
 
@@ -282,6 +328,7 @@ captions: out/산책코스.srt  (5 cues, 17.6s, srt)
 | `fps` | number | `30` | 프레임 레이트 |
 | `fade` | number | `0.4` | 클립 페이드 초 |
 | `tail_pad` | number | `0.35` | 내레이션 뒤 여유(초) |
+| `subtitle_position` | `"top"` \| `"center"` \| `"bottom"` | `"bottom"` | 자막 위치. 쇼츠·릴스 하단 UI에 가리지 않게 `top`이 유용 |
 | `scenes` | 배열 | **필수** | 장면 목록 (1개 이상) |
 
 **장면(scene)**
@@ -294,13 +341,17 @@ captions: out/산책코스.srt  (5 cues, 17.6s, srt)
 | `duration` | number | 자동 | 장면 길이(초). 없으면 내레이션 길이 + `tail_pad` |
 | `badge` | string | 없음 | 자막 위 작은 배지 문구 (예: `저장 필수`) |
 | `subtitle` | bool | `true` | `false`면 이 장면은 자막을 굽지 않음 |
+| `subtitle_position` | string | 최상위 값 | 이 장면만 자막 위치를 바꿀 때 (`top`/`center`/`bottom`) |
 | `narration` | string | `text` | TTS로 읽을 문장을 자막과 다르게 하고 싶을 때 |
 | `overlay` | string | 없음 | 미리 만든 PNG 오버레이(1080×1920/1350) 사용 |
 
 `text`·`narration`·`badge`는 문자열, `subtitle`은 JSON `true`/`false`(0/1 축약 가능)여야
-합니다. `fps`는 양의 정수, `fade`·`tail_pad`는 0 이상이어야 하고, 어긋난 값은 렌더 전에
-종료 코드 `2`로 알려 줍니다. `"subtitle": "false"`처럼 따옴표로 감싼 문자열은 오류로 막습니다 —
-`bool("false")`가 참이라 숨긴 장면이 그대로 나오기 때문입니다.
+합니다. `fps`는 양의 정수, `fade`·`tail_pad`는 0 이상이어야 하고, `subtitle_position`은
+`top`·`center`·`bottom` 중 하나여야 합니다. 어긋난 값은 렌더 전에 종료 코드 `2`로 알려 줍니다.
+`"subtitle": "false"`처럼 따옴표로 감싼 문자열은 오류로 막습니다 — `bool("false")`가 참이라
+숨긴 장면이 그대로 나오기 때문입니다. `"duration": true` 같은 불리언, `1e999`로 넘쳐나는
+숫자, JSON이 아닌 `NaN`/`Infinity`도 거부합니다. 대본 파일은 UTF-8(윈도우 메모장의 BOM 허용)로
+읽습니다.
 
 ## Python API
 
@@ -341,6 +392,14 @@ json_ready = report.as_dict()
 ```
 
 ```python
+from kr_shorts_kit import load_script, render_preview, save_preview
+
+script = load_script("script.json")
+save_preview(script.scenes[0], "preview.jpg", ratio=script.ratio)   # 화면 그대로 한 장
+frame = render_preview(script.scenes[1], ratio="4:5")             # PIL RGB 이미지
+```
+
+```python
 from kr_shorts_kit import RenderScene, build_video, synthesize
 
 audio = synthesize("첫 장면 내레이션입니다.", "vo/01.mp3")
@@ -360,6 +419,11 @@ print(result.output, result.duration, result.width, result.height)
   렌더가 깨지지 않고, 문제가 된 장면만 다시 만들 수 있습니다.
 - **자막은 이미지 오버레이** — Pillow로 투명 PNG를 만들어 ffmpeg `overlay`로 얹습니다.
   drawtext 필터의 폰트 경로·이스케이프 문제에서 자유롭고, 폰트가 바뀌어도 결과가 같습니다.
+  자막 위치는 `subtitle_position`(장면 값 → 최상위 값 → `bottom`)으로 정하고, `"subtitle": false`
+  장면은 굽지 않습니다.
+- **미리보기는 같은 그림** — `preview`는 `build`와 같은 `render_overlay()`와 같은 캔버스 맞춤
+  (`scale`+중앙 `crop`, EXIF 회전)을 Pillow로 재현합니다. 그래서 미리보기와 실제 영상의 자막
+  배치·줄바꿈이 같습니다.
 - **무음 정리** — `silenceremove`(앞) + `areverse` + `silenceremove`(뒤)로 문장 양끝을
   다듬고 150ms 패딩을 넣어 다음 문장과 붙지 않게 합니다.
 - **BGM** — `-stream_loop -1`로 무한 루프, `volume=0.13`, 1.5초 페이드 인 / 2초 페이드 아웃,
@@ -370,13 +434,14 @@ print(result.output, result.duration, result.width, result.height)
 ## 테스트
 
 ```bash
-pytest            # 178 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
+pytest            # 266 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
 ```
 
 - 테스트는 실제 ffmpeg로 1~2초짜리 영상을 만들어 결과 길이·해상도까지 검증하고,
   같은 장면으로 뽑은 자막 파일의 마지막 큐가 영상 길이와 맞는지도 확인합니다
 - `build --captions`는 자막의 마지막 큐 끝 시간이 렌더된 mp4 길이와 같은지까지 검사합니다
-- `lint`는 ffmpeg 없이 도는 테스트로, 사라지는 문자·중복 `id`·짧은 `duration`·넘치는 자막·없는 파일을 각각 확인합니다
+- `lint`는 ffmpeg 없이 도는 테스트로, 사라지는 문자·중복 `id`·짧은 `duration`·넘치는 자막·없는 파일·잘리는 내레이션을 각각 확인합니다
+- `preview`는 Pillow만으로 크롭·EXIF 회전·자막/배지 합성·`overlay` 합성·CLI 저장 경로까지 확인합니다
 - `edge-tts` 호출은 테스트에서 일어나지 않습니다 (네트워크 불필요)
 - CI 워크플로 파일은 저장소에 포함하지 않습니다. 커밋 전에 로컬에서 `pytest`를 돌려 주세요
 
@@ -390,10 +455,11 @@ kr-shorts-kit/
 │   ├── render.py     # 클립 렌더, concat, BGM 믹싱
 │   ├── captions.py   # 영상 타임라인 기준 SRT/VTT 내보내기
 │   ├── lint.py       # script.json 사전 점검 (kr-shorts lint)
+│   ├── preview.py    # 장면 정지 화면 미리보기 (kr-shorts preview)
 │   ├── script.py     # script.json 로딩/검증
 │   └── cli.py        # kr-shorts 명령
 ├── examples/         # sample_script.json + 이미지 넣는 곳
-└── tests/            # 178 pytest 케이스
+└── tests/            # 266 pytest 케이스
 ```
 
 ## 기여
@@ -439,9 +505,14 @@ lengths from the clips it just rendered (trimmed narration included).
 `kr-shorts lint script.json` preflights the script without ffmpeg or network: it
 reports characters a Korean font cannot draw (emoji dropped from subtitles),
 duplicate scene ids, durations below the 0.6 s minimum, subtitles that wrap past
-the canvas, and missing image/overlay/bgm/narration files, exiting 1 on errors
-(`--strict` also on warnings, `--json` for tooling).
-Tests run offline: `pytest` (178 cases).
+the canvas, narration cut off by a shorter explicit duration (with `--audio-dir`),
+and missing image/overlay/bgm/narration files, exiting 1 on errors (`--strict`
+also on warnings, `--json` for tooling).
+`kr-shorts preview script.json` renders still frames (image + the same subtitle
+overlay) with Pillow only — no ffmpeg or TTS — to check framing and caption
+placement first (`--scene N`, `--ratio`, `--json`). Subtitles can sit `top`,
+`center` or `bottom` via `subtitle_position` (script or scene).
+Tests run offline: `pytest` (266 cases).
 Requires Python 3.10+ and a Korean font on the system
 (`apt-get install fonts-nanum`); ffmpeg ships with `imageio-ffmpeg`.
 

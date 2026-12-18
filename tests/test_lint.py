@@ -307,3 +307,93 @@ def test_unreadable_narration_does_not_crash_the_estimate(tmp_path):
     (audio / "01.mp3").write_bytes(b"not really audio")
     script = write_script(tmp_path, [_scene(1), _scene(2)])
     assert lint_script(script, audio_dir=audio).estimated_duration == pytest.approx(3.0 + 3.0)
+
+
+def _audio_dir(tmp_path, make_tone, **lengths):
+    audio = tmp_path / "vo"
+    audio.mkdir(exist_ok=True)
+    for scene_id, seconds in lengths.items():
+        make_tone(audio / f"{scene_id}.wav", seconds=seconds)
+    return audio
+
+
+def test_narration_longer_than_duration_is_flagged(tmp_path, make_tone):
+    # pad_audio() trims narration to the scene duration: 1 s of a 2 s line is lost.
+    write_images(tmp_path)
+    audio = _audio_dir(tmp_path, make_tone, **{"01": 2.0, "02": 1.0})
+    script = write_script(tmp_path, [_scene(1, duration=1.0), _scene(2, duration=2.0)])
+    report = lint_script(script, audio_dir=audio)
+    assert codes(report) == ["narration-truncated"]
+    issue = report.warnings[0]
+    assert issue.scene == 1 and issue.scene_id == "01"
+    assert "narration is 2.00s" in issue.message
+    assert "duration is 1s" in issue.message
+    assert "1.00s of speech is cut off" in issue.message
+    assert "at least 2.00s" in issue.message
+    # The explicit duration still decides the timeline.
+    assert report.estimated_duration == pytest.approx(1.0 + 2.0)
+
+
+def test_narration_shorter_than_duration_is_quiet(tmp_path, make_tone):
+    write_images(tmp_path)
+    audio = _audio_dir(tmp_path, make_tone, **{"01": 1.0, "02": 1.0})
+    script = write_script(tmp_path, [_scene(1, duration=2.0), _scene(2, duration=1.0)])
+    assert lint_script(script, audio_dir=audio).issues == []
+
+
+def test_narration_within_tolerance_is_quiet(tmp_path, make_tone):
+    write_images(tmp_path)
+    audio = _audio_dir(tmp_path, make_tone, **{"01": 1.0, "02": 1.0})
+    # 0.02 s is encoder rounding, not a cut sentence.
+    script = write_script(tmp_path, [_scene(1, duration=0.98), _scene(2, duration=1.0)])
+    assert lint_script(script, audio_dir=audio).issues == []
+    # 0.10 s is real.
+    script = write_script(tmp_path, [_scene(1, duration=0.9), _scene(2, duration=1.0)])
+    assert codes(lint_script(script, audio_dir=audio)) == ["narration-truncated"]
+    assert "0.10s of speech" in lint_script(script, audio_dir=audio).warnings[0].message
+
+
+def test_narration_without_duration_is_not_flagged(tmp_path, make_tone):
+    write_images(tmp_path)
+    audio = _audio_dir(tmp_path, make_tone, **{"01": 2.0, "02": 1.0})
+    script = write_script(tmp_path, [_scene(1), _scene(2, duration=2.0)])
+    report = lint_script(script, audio_dir=audio)
+    assert report.issues == []
+    assert report.estimated_duration == pytest.approx(2.0 + 0.35 + 2.0)
+
+
+def test_truncation_check_needs_the_audio_dir(tmp_path):
+    write_images(tmp_path)
+    script = write_script(tmp_path, [_scene(1, duration=0.7), _scene(2)])
+    assert lint_script(script).issues == []
+
+
+def test_unreadable_narration_with_duration_does_not_warn(tmp_path):
+    write_images(tmp_path)
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (audio / "01.mp3").write_bytes(b"not really audio")
+    script = write_script(tmp_path, [_scene(1, duration=1.0), _scene(2, duration=1.0)])
+    report = lint_script(script, audio_dir=audio)
+    assert "narration-truncated" not in codes(report)
+    assert report.estimated_duration == pytest.approx(1.0 + 1.0)
+
+
+def test_truncated_narration_warns_even_when_subtitle_is_hidden(tmp_path, make_tone):
+    write_images(tmp_path)
+    audio = _audio_dir(tmp_path, make_tone, **{"01": 2.0, "02": 1.0})
+    script = write_script(
+        tmp_path,
+        [_scene(1, duration=1.0, subtitle=False), _scene(2, duration=2.0)],
+    )
+    assert codes(lint_script(script, audio_dir=audio)) == ["narration-truncated"]
+
+
+def test_utf8_bom_script_is_linted(tmp_path):
+    write_images(tmp_path)
+    data = {"title": "테스트 영상", "scenes": [_scene(1, text="오늘의 혜택 🔥"), _scene(2)]}
+    path = tmp_path / "bom.json"
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8-sig")
+    report = lint_script(path)
+    assert codes(report) == ["unsupported-chars"]
+    assert "🔥" in report.warnings[0].message

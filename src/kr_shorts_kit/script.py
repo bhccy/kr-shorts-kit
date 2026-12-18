@@ -13,6 +13,7 @@ folder that holds the script file, so a project can be moved as one folder.
       "rate": "-7%",
       "bgm": "assets/bgm.mp3",
       "bgm_volume": 0.13,
+      "subtitle_position": "bottom",
       "scenes": [
         {
           "id": "01",
@@ -28,12 +29,18 @@ folder that holds the script file, so a project can be moved as one folder.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
 from .render import DEFAULT_BGM_VOLUME, DEFAULT_FADE, DEFAULT_FPS, DEFAULT_TAIL_PAD
-from .subtitle import DEFAULT_RATIO, RATIO_SIZES, strip_unsupported_chars
+from .subtitle import (
+    DEFAULT_RATIO,
+    RATIO_SIZES,
+    SUBTITLE_POSITIONS,
+    strip_unsupported_chars,
+)
 from .tts import DEFAULT_RATE, DEFAULT_VOICE
 
 __all__ = [
@@ -65,6 +72,7 @@ class Scene:
     overlay: Optional[Path] = None
     narration: Optional[str] = None
     id: str = ""
+    subtitle_position: Optional[str] = None
 
     @property
     def spoken_text(self) -> str:
@@ -86,6 +94,7 @@ class Script:
     fps: int = DEFAULT_FPS
     fade: float = DEFAULT_FADE
     tail_pad: float = DEFAULT_TAIL_PAD
+    subtitle_position: str = "bottom"
     scenes: list[Scene] = field(default_factory=list)
 
     @property
@@ -111,14 +120,19 @@ def find_narration(scene_id: str, audio_dir: str | Path) -> Optional[Path]:
 
 
 def _number(path: Path, data: dict, key: str, default: float) -> float:
-    """Read a numeric option, rejecting booleans and non-numeric text."""
+    """Read a numeric option, rejecting booleans, text and non-finite values."""
     value = data.get(key, default)
     if isinstance(value, bool):
         raise ScriptError(f"{path}: '{key}' must be a number")
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError) as exc:
         raise ScriptError(f"{path}: '{key}' must be a number") from exc
+    if not math.isfinite(number):
+        # ``1e999`` is valid JSON number syntax but parses to inf; ffmpeg or
+        # int() would fail later with a traceback instead of a script error.
+        raise ScriptError(f"{path}: '{key}' must be a finite number")
+    return number
 
 
 def _boolean(path: Path, raw: dict, key: str, default: bool, *, index: int) -> bool:
@@ -136,6 +150,38 @@ def _boolean(path: Path, raw: dict, key: str, default: bool, *, index: int) -> b
         f"{path}: scene {index} '{key}' must be true or false (JSON boolean), "
         f"not {value!r}"
     )
+
+
+def _reject_constant(name: str) -> Any:
+    """Reject ``NaN`` / ``Infinity`` literals, which JSON does not allow."""
+    raise ValueError(f"non-standard number {name} (use a finite number)")
+
+
+def _read_json(path: Path) -> Any:
+    """Read UTF-8 (BOM allowed) JSON and turn every read problem into ScriptError."""
+    try:
+        # utf-8-sig: Windows Notepad saves UTF-8 with a BOM, which used to fail
+        # with a confusing "not valid JSON" at line 1, column 1.
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ScriptError(f"{path} is not UTF-8 text: {exc}") from exc
+    except OSError as exc:
+        raise ScriptError(f"could not read {path}: {exc}") from exc
+    try:
+        return json.loads(text, parse_constant=_reject_constant)
+    except json.JSONDecodeError as exc:
+        raise ScriptError(f"{path} is not valid JSON: {exc}") from exc
+    except ValueError as exc:  # NaN / Infinity from parse_constant
+        raise ScriptError(f"{path} is not valid JSON: {exc}") from exc
+
+
+def _position(path: Path, value: Any, key: str, *, where: str = "") -> str:
+    if not isinstance(value, str) or value not in SUBTITLE_POSITIONS:
+        raise ScriptError(
+            f"{path}: {where}'{key}' must be one of {', '.join(SUBTITLE_POSITIONS)}, "
+            f"not {value!r}"
+        )
+    return value
 
 
 def _resolve(base: Path, value: Any, field_name: str, index: Optional[int] = None) -> Path:
@@ -157,10 +203,7 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
     path = Path(path)
     if not path.exists():
         raise ScriptError(f"script not found: {path}")
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ScriptError(f"{path} is not valid JSON: {exc}") from exc
+    data = _read_json(path)
     if not isinstance(data, dict):
         raise ScriptError(f"{path}: top level must be a JSON object")
 
@@ -191,10 +234,15 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
 
         duration = raw.get("duration")
         if duration is not None:
+            if isinstance(duration, bool):
+                # ``true`` parsed as float 1.0 before, turning a flag into 1 s.
+                raise ScriptError(f"{path}: scene {index} 'duration' must be a number")
             try:
                 duration = float(duration)
             except (TypeError, ValueError) as exc:
                 raise ScriptError(f"{path}: scene {index} 'duration' must be a number") from exc
+            if not math.isfinite(duration):
+                raise ScriptError(f"{path}: scene {index} 'duration' must be a finite number")
             if duration <= 0:
                 raise ScriptError(f"{path}: scene {index} 'duration' must be positive")
 
@@ -207,6 +255,11 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
             raise ScriptError(f"{path}: scene {index} 'badge' must be a string")
 
         overlay = raw.get("overlay")
+        scene_position = raw.get("subtitle_position")
+        if scene_position is not None:
+            scene_position = _position(
+                path, scene_position, "subtitle_position", where=f"scene {index} "
+            )
         scenes.append(
             Scene(
                 text=strip_unsupported_chars(raw_text),
@@ -217,6 +270,7 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
                 overlay=_resolve(base, overlay, "overlay", index) if overlay else None,
                 narration=narration,
                 id=str(raw.get("id") or f"{index:02d}"),
+                subtitle_position=scene_position,
             )
         )
 
@@ -247,6 +301,10 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
         if not isinstance(value, str) or not value.strip():
             raise ScriptError(f"{path}: '{key}' must be a non-empty string")
 
+    subtitle_position = _position(
+        path, data.get("subtitle_position", "bottom"), "subtitle_position"
+    )
+
     return Script(
         path=path,
         title=str(data.get("title", "")),
@@ -258,5 +316,6 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
         fps=int(fps_value),
         fade=fade,
         tail_pad=tail_pad,
+        subtitle_position=subtitle_position,
         scenes=scenes,
     )

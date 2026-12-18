@@ -263,3 +263,178 @@ def test_build_rejects_quoted_subtitle_false(tmp_path, capsys):
     scenes = [dict(SCENES[0], subtitle="false"), SCENES[1]]
     assert cli.main(["build", str(write_script(tmp_path, scenes=scenes)), "--dry-run"]) == 2
     assert "subtitle" in capsys.readouterr().err
+
+
+def write_images(tmp_path):
+    folder = tmp_path / "images"
+    folder.mkdir(exist_ok=True)
+    for name in ("01", "02"):
+        (folder / f"{name}.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+
+
+def test_render_scenes_skips_a_hidden_subtitle(tmp_path):
+    # Regression: "subtitle": false was read and validated but _render_scenes
+    # never checked it, so the burned caption still appeared on the clip.
+    write_images(tmp_path)
+    scenes = [dict(SCENES[0], subtitle=False), SCENES[1]]
+    script = cli.load_script(write_script(tmp_path, scenes=scenes))
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    for name in ("01", "02"):
+        (audio / f"{name}.mp3").write_bytes(b"")
+    work = tmp_path / "work"
+    work.mkdir()
+    rendered = cli._render_scenes(
+        script,
+        audio_dir=audio,
+        work_dir=work,
+        subtitles=True,
+        trim=False,
+        font=None,
+        voice="ko-KR-SunHiNeural",
+        rate="-7%",
+        progress=False,
+    )
+    assert rendered[0].overlay is None
+    assert rendered[1].overlay is not None and rendered[1].overlay.exists()
+
+
+def test_render_scenes_no_subtitles_flag_hides_every_caption(tmp_path):
+    write_images(tmp_path)
+    script = cli.load_script(write_script(tmp_path))
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    for name in ("01", "02"):
+        (audio / f"{name}.mp3").write_bytes(b"")
+    work = tmp_path / "work"
+    work.mkdir()
+    rendered = cli._render_scenes(
+        script,
+        audio_dir=audio,
+        work_dir=work,
+        subtitles=False,
+        trim=False,
+        font=None,
+        voice="ko-KR-SunHiNeural",
+        rate="-7%",
+        progress=False,
+    )
+    assert [scene.overlay for scene in rendered] == [None, None]
+
+
+def test_render_scenes_passes_subtitle_position(tmp_path, monkeypatch):
+    write_images(tmp_path)
+    scenes = [SCENES[0], dict(SCENES[1], subtitle_position="center")]
+    script = cli.load_script(write_script(tmp_path, scenes=scenes, subtitle_position="top"))
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    for name in ("01", "02"):
+        (audio / f"{name}.mp3").write_bytes(b"")
+    work = tmp_path / "work"
+    work.mkdir()
+    positions = []
+    real = cli.render_overlay
+
+    def spy(text, **kwargs):
+        positions.append(kwargs.get("position"))
+        return real(text, **kwargs)
+
+    monkeypatch.setattr(cli, "render_overlay", spy)
+    cli._render_scenes(
+        script,
+        audio_dir=audio,
+        work_dir=work,
+        subtitles=True,
+        trim=False,
+        font=None,
+        voice="ko-KR-SunHiNeural",
+        rate="-7%",
+        progress=False,
+    )
+    assert positions == ["top", "center"]
+
+
+def test_dry_run_reports_subtitle_position(tmp_path, capsys):
+    script = write_script(tmp_path)
+    assert cli.main(["build", str(script), "--dry-run", "--quiet"]) == 0
+    assert json.loads(capsys.readouterr().out)["subtitle_position"] == "bottom"
+
+    script = write_script(tmp_path, subtitle_position="top")
+    assert cli.main(["build", str(script), "--dry-run", "--quiet"]) == 0
+    assert json.loads(capsys.readouterr().out)["subtitle_position"] == "top"
+
+
+def test_dry_run_lists_missing_audio_dir_narration(tmp_path, capsys, make_tone):
+    script = write_script(tmp_path)
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    make_tone(audio / "01.wav", seconds=1.0)
+
+    assert cli.main(["build", str(script), "--dry-run", "--quiet", "--audio-dir", str(audio)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["missing_narration"] == ["02"]
+    assert report["scenes"][0]["audio"].endswith("01.wav")
+
+    assert cli.main(["build", str(script), "--dry-run", "--audio-dir", str(audio)]) == 0
+    out = capsys.readouterr().out
+    assert "[plan] missing narration: 02" in out
+
+    # Without --audio-dir the key is absent, as before.
+    assert cli.main(["build", str(script), "--dry-run", "--quiet"]) == 0
+    assert "missing_narration" not in json.loads(capsys.readouterr().out)
+
+
+def test_missing_audio_dir_narration_on_build_returns_2(tmp_path, capsys):
+    write_images(tmp_path)
+    script = write_script(tmp_path)
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (audio / "01.mp3").write_bytes(b"")
+    out = tmp_path / "out.mp4"
+    code = cli.main(["build", str(script), "-o", str(out), "--audio-dir", str(audio)])
+    assert code == 2
+    assert "missing narration" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_tts_failure_still_returns_3(tmp_path, capsys, monkeypatch):
+    write_images(tmp_path)
+    script = write_script(tmp_path)
+
+    def boom(*args, **kwargs):
+        raise cli.TTSError("network down")
+
+    monkeypatch.setattr(cli, "synthesize", boom)
+    code = cli.main(["build", str(script), "-o", str(tmp_path / "out.mp4")])
+    assert code == 3
+    assert "network down" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["--fade", "nan"], ["--fade", "inf"], ["--bgm-volume", "nan"]],
+)
+def test_non_finite_float_flags_return_2(tmp_path, capsys, args):
+    script = write_script(tmp_path)
+    assert cli.main(["build", str(script), "--dry-run", *args]) == 2
+    assert "[error]" in capsys.readouterr().err
+
+
+def test_bom_script_builds_dry_run(tmp_path, capsys):
+    path = write_script(tmp_path)
+    data = path.read_text(encoding="utf-8")
+    path.write_text(data, encoding="utf-8-sig")
+    assert cli.main(["build", str(path), "--dry-run", "--quiet"]) == 0
+    assert json.loads(capsys.readouterr().out)["scene_count"] == 2
+
+
+def test_dry_run_with_unreadable_audio_reports_error(tmp_path, capsys):
+    # A corrupt narration file used to escape --dry-run as a traceback.
+    # Scene 02 has no explicit duration, so the dry run has to probe its audio.
+    script = write_script(tmp_path)
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (audio / "02.mp3").write_bytes(b"not audio")
+    code = cli.main(["build", str(script), "--dry-run", "--audio-dir", str(audio)])
+    assert code == 4
+    assert "[error]" in capsys.readouterr().err

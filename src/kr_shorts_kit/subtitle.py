@@ -24,6 +24,7 @@ from typing import Callable, Iterable, Optional, Sequence
 
 __all__ = [
     "RATIO_SIZES",
+    "SUBTITLE_POSITIONS",
     "strip_unsupported_chars",
     "find_unsupported_chars",
     "has_unsupported_chars",
@@ -42,6 +43,10 @@ RATIO_SIZES = {
 }
 
 DEFAULT_RATIO = "9:16"
+
+#: Where the subtitle block sits on the canvas. ``top`` keeps the caption out
+#: of the Shorts/Reels UI strip at the bottom of the screen.
+SUBTITLE_POSITIONS = ("top", "center", "bottom")
 
 #: Symbols that Korean fonts (NanumGothic, Noto Sans KR, Apple SD Gothic Neo,
 #: Malgun Gothic) practically always contain. Everything else outside the
@@ -435,6 +440,10 @@ def render_overlay(
     """
     from PIL import Image, ImageDraw
 
+    if position not in SUBTITLE_POSITIONS:
+        raise ValueError(
+            f"unknown position {position!r}; use one of {', '.join(SUBTITLE_POSITIONS)}"
+        )
     if size is None:
         try:
             size = RATIO_SIZES[ratio]
