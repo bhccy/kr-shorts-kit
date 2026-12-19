@@ -2,6 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![첫선 제1회 출품작](https://cheotseon.com/assets/expo/badge-1st.svg?v=2)](https://cheotseon.com/?booth=entry-mxtqfa4y-3x0ga&utm_source=badge&utm_medium=embed)
 
 한국어 쇼츠·릴스 영상을 **대본 JSON + 이미지 폴더**만으로 뽑아내는 파이프라인 CLI입니다.
 `edge-tts` 한국어 내레이션, 깨지지 않는 자막(이모지 필터 + 어절 단위 줄바꿈), 클립별 안정적인
