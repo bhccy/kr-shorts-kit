@@ -12,6 +12,10 @@ until the video is finished:
   the scene is longer on screen than the script says;
 * an explicit ``duration`` shorter than the narration cuts the sentence off
   mid-word (``--audio-dir`` tells lint how long the voice really is);
+* a narration file that exists but cannot be opened stops the build later
+  (``unreadable-narration``);
+* a misspelled key such as ``durtion`` is silently ignored by the loader, so
+  the scene falls back to the 3 s default (``unknown-key``);
 * text that wraps to four lines on a 9:16 canvas covers the image;
 * a missing ``overlay``/``bgm`` file only surfaces when ffmpeg gets there.
 
@@ -34,12 +38,20 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Optional
 
 from .captions import build_cues
 from .render import MIN_SCENE_DURATION, RenderError, probe_duration, scene_duration
-from .script import Script, ScriptError, find_narration, load_script
+from .script import (
+    SCENE_KEYS,
+    TOP_LEVEL_KEYS,
+    Script,
+    ScriptError,
+    find_narration,
+    load_script,
+)
 from .subtitle import find_unsupported_chars, wrap_korean_lines
 
 __all__ = [
@@ -137,21 +149,25 @@ class LintReport:
         }
 
 
-def _raw_scenes(path: Path) -> list[dict]:
-    """The untrimmed scene objects, so dropped characters can still be named.
+def _raw_data(path: Path) -> dict:
+    """The JSON object the script came from, before the loader cleaned it.
 
-    :func:`~kr_shorts_kit.script.load_script` cleans ``text`` on the way in;
-    the lint needs the text before that to say *what* was removed.
+    :func:`~kr_shorts_kit.script.load_script` trims ids and texts on the way
+    in; the lint needs the raw object to name dropped characters and to report
+    keys the loader silently ignored (for example a ``durtion`` typo).
     """
     try:
         # utf-8-sig: a BOM saved by Windows Notepad must not hide the scenes.
         data: Any = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):  # pragma: no cover - load_script ran first
-        return []
-    scenes = data.get("scenes") if isinstance(data, dict) else None
-    if not isinstance(scenes, list):
-        return []
-    return [scene if isinstance(scene, dict) else {} for scene in scenes]
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _unknown_key_message(kind: str, key: str, allowed: tuple[str, ...]) -> str:
+    matches = get_close_matches(key, allowed, n=1, cutoff=0.6)
+    hint = f" (did you mean '{matches[0]}'?)" if matches else ""
+    return f"unknown {kind} '{key}'{hint}; it is ignored"
 
 
 def _unique(chars: list[str]) -> list[str]:
@@ -260,7 +276,13 @@ def lint_script(
 
     path = Path(path)
     script: Script = load_script(path)  # ScriptError propagates: nothing to lint
-    raw_scenes = _raw_scenes(path)
+    raw_data = _raw_data(path)
+    raw_scene_list = raw_data.get("scenes")
+    raw_scenes = (
+        [scene if isinstance(scene, dict) else {} for scene in raw_scene_list]
+        if isinstance(raw_scene_list, list)
+        else []
+    )
 
     report = LintReport(
         path=script.path,
@@ -269,6 +291,16 @@ def lint_script(
         scene_count=len(script.scenes),
     )
     issues = report.issues
+
+    for key in raw_data:
+        if key not in TOP_LEVEL_KEYS:
+            issues.append(
+                Issue(
+                    "warning",
+                    "unknown-key",
+                    _unknown_key_message("top-level key", key, TOP_LEVEL_KEYS),
+                )
+            )
 
     seen_ids: dict[str, int] = {}
     audio_root = Path(audio_dir) if audio_dir is not None else None
@@ -279,6 +311,17 @@ def lint_script(
 
     for index, scene in enumerate(script.scenes, start=1):
         raw = raw_scenes[index - 1] if index - 1 < len(raw_scenes) else {}
+        for key in raw:
+            if key not in SCENE_KEYS:
+                issues.append(
+                    Issue(
+                        "warning",
+                        "unknown-key",
+                        _unknown_key_message("key", key, SCENE_KEYS),
+                        scene=index,
+                        scene_id=scene.id,
+                    )
+                )
         audio = find_narration(scene.id, audio_root) if audio_root is not None else None
         audio_length: Optional[float] = None
         if audio is not None:
@@ -286,6 +329,18 @@ def lint_script(
                 probed[audio] = _audio_seconds(audio)
             audio_length = probed[audio]
         total += _scene_seconds(scene, audio_length, tail_pad=script.tail_pad)
+
+        if audio is not None and audio_length is None:
+            issues.append(
+                Issue(
+                    "error",
+                    "unreadable-narration",
+                    f"could not read narration audio: {audio} (ffmpeg cannot open it; "
+                    "the build will fail on this file, so replace or re-export it)",
+                    scene=index,
+                    scene_id=scene.id,
+                )
+            )
 
         if scene.id in seen_ids:
             issues.append(

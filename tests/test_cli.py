@@ -438,3 +438,163 @@ def test_dry_run_with_unreadable_audio_reports_error(tmp_path, capsys):
     code = cli.main(["build", str(script), "--dry-run", "--audio-dir", str(audio)])
     assert code == 4
     assert "[error]" in capsys.readouterr().err
+
+
+def test_build_help_lists_subtitle_position(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["build", "--help"])
+    assert excinfo.value.code == 0
+    assert "--subtitle-position" in capsys.readouterr().out
+
+
+def test_dry_run_subtitle_position_flag_overrides_the_script(tmp_path, capsys):
+    script = write_script(tmp_path, subtitle_position="bottom")
+    code = cli.main(
+        ["build", str(script), "--dry-run", "--quiet", "--subtitle-position", "top"]
+    )
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["subtitle_position"] == "top"
+
+    assert cli.main(["build", str(script), "--dry-run", "--quiet"]) == 0
+    assert json.loads(capsys.readouterr().out)["subtitle_position"] == "bottom"
+
+
+def test_build_subtitle_position_flag_overrides_scene_values(tmp_path, monkeypatch, capsys):
+    write_images(tmp_path)
+    scenes = [
+        dict(SCENES[0], subtitle_position="bottom"),
+        dict(SCENES[1], subtitle_position="center"),
+    ]
+    script = write_script(tmp_path, scenes=scenes, subtitle_position="top")
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (audio / "01.mp3").write_bytes(b"")
+    (audio / "02.mp3").write_bytes(b"")
+    positions = []
+    real_overlay = cli.render_overlay
+
+    def spy_overlay(text, **kwargs):
+        positions.append(kwargs.get("position"))
+        return real_overlay(text, **kwargs)
+
+    class FakeResult:
+        output = tmp_path / "out.mp4"
+        width = 1080
+        height = 1920
+        duration = 4.0
+        scene_count = 2
+
+    monkeypatch.setattr(cli, "render_overlay", spy_overlay)
+    monkeypatch.setattr(cli, "build_video", lambda *args, **kwargs: FakeResult())
+    code = cli.main(
+        [
+            "build",
+            str(script),
+            "-o",
+            str(tmp_path / "out.mp4"),
+            "--audio-dir",
+            str(audio),
+            "--subtitle-position",
+            "center",
+        ]
+    )
+    assert code == 0
+    assert positions == ["center", "center"]
+    capsys.readouterr()
+
+
+def test_invalid_rate_flag_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path)
+    assert cli.main(["build", str(script), "--dry-run", "--rate", "fast"]) == 2
+    assert "--rate must look like" in capsys.readouterr().err
+
+
+def test_invalid_voice_flag_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path)
+    assert cli.main(["build", str(script), "--dry-run", "--voice", "SunHiNeural"]) == 2
+    assert "--voice is not an edge-tts voice name" in capsys.readouterr().err
+
+
+def test_valid_rate_and_voice_flags_reach_the_dry_run_plan(tmp_path, capsys):
+    script = write_script(tmp_path)
+    code = cli.main(
+        [
+            "build",
+            str(script),
+            "--dry-run",
+            "--quiet",
+            "--rate",
+            "+10%",
+            "--voice",
+            "en-US-AriaNeural",
+        ]
+    )
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["rate"] == "+10%"
+    assert report["voice"] == "en-US-AriaNeural"
+
+
+def test_invalid_rate_in_script_returns_2(tmp_path, capsys):
+    script = write_script(tmp_path, rate="fast")
+    assert cli.main(["build", str(script), "--dry-run"]) == 2
+    assert "'rate' must look like" in capsys.readouterr().err
+
+
+def test_subtitles_corrupt_audio_returns_4_without_traceback(tmp_path, capsys):
+    script = write_script(
+        tmp_path,
+        scenes=[{"id": "01", "text": "첫 장면입니다.", "image": "images/01.jpg"}],
+    )
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (audio / "01.mp3").write_bytes(b"not audio")
+    out = tmp_path / "cap.srt"
+    code = cli.main(
+        ["subtitles", str(script), "--audio-dir", str(audio), "-o", str(out)]
+    )
+    assert code == 4
+    captured = capsys.readouterr()
+    assert "[error]" in captured.err
+    assert "Traceback" not in captured.err
+    assert not out.exists()
+
+
+def test_lint_reports_unknown_key_and_strict_fails(tmp_path, capsys):
+    scenes = [dict(SCENES[0], durtion=2.0), SCENES[1]]
+    script = write_script(tmp_path, scenes=scenes)
+    assert cli.main(["lint", str(script), "--no-files"]) == 0
+    out = capsys.readouterr().out
+    assert "[unknown-key]" in out and "did you mean 'duration'?" in out
+    assert cli.main(["lint", str(script), "--no-files", "--strict"]) == 1
+    capsys.readouterr()
+
+
+def test_lint_reports_unreadable_narration(tmp_path, capsys):
+    script = write_script(tmp_path, scenes=[SCENES[0]])
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (audio / "01.mp3").write_bytes(b"not audio")
+    code = cli.main(["lint", str(script), "--no-files", "--audio-dir", str(audio)])
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "[unreadable-narration]" in out
+
+
+def test_python_m_package_runs(capsys=None):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = src + os.pathsep + env.get("PYTHONPATH", "")
+    proc = subprocess.run(
+        [sys.executable, "-m", "kr_shorts_kit", "--version"],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert proc.returncode == 0
+    assert __version__ in proc.stdout

@@ -47,8 +47,15 @@ from .render import (
     ffmpeg_bin,
     scene_duration,
 )
-from .script import Script, ScriptError, find_narration, load_script
-from .subtitle import RATIO_SIZES, find_korean_font, render_overlay
+from .script import (
+    RATE_PATTERN,
+    VOICE_PATTERN,
+    Script,
+    ScriptError,
+    find_narration,
+    load_script,
+)
+from .subtitle import RATIO_SIZES, SUBTITLE_POSITIONS, find_korean_font, render_overlay
 from .tts import DEFAULT_RATE, DEFAULT_VOICE, TTSError, normalize_sentence_audio, synthesize
 
 PROG = "kr-shorts"
@@ -117,6 +124,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument(
         "--no-subtitles", action="store_true", help="do not burn subtitle overlays into the video"
+    )
+    build.add_argument(
+        "--subtitle-position",
+        choices=list(SUBTITLE_POSITIONS),
+        help="override subtitle position for every scene (top/center/bottom)",
     )
     build.add_argument(
         "--no-trim", action="store_true", help="skip ffmpeg silence trimming of the narration"
@@ -219,6 +231,11 @@ def build_parser() -> argparse.ArgumentParser:
     preview.add_argument(
         "--no-subtitles", action="store_true", help="do not draw the subtitle overlay"
     )
+    preview.add_argument(
+        "--subtitle-position",
+        choices=list(SUBTITLE_POSITIONS),
+        help="override subtitle position for every scene (top/center/bottom)",
+    )
     preview.add_argument("--json", action="store_true", help="print the written paths as JSON")
     preview.add_argument("-q", "--quiet", action="store_true", help="only print the written paths")
 
@@ -315,6 +332,12 @@ def _cmd_build(args: argparse.Namespace) -> int:
         script.ratio = args.ratio
     if args.bgm:
         script.bgm = args.bgm
+    if args.subtitle_position:
+        # An explicit flag wins over both the top-level and per-scene values,
+        # so a caption can be tested at the top without editing the script.
+        script.subtitle_position = args.subtitle_position
+        for scene in script.scenes:
+            scene.subtitle_position = None
 
     # Script values are the defaults; a flag only wins when it was given.
     fps = args.fps if args.fps is not None else script.fps
@@ -331,6 +354,14 @@ def _cmd_build(args: argparse.Namespace) -> int:
         return 2
     if not math.isfinite(bgm_volume) or not 0 <= bgm_volume <= 1:
         _eprint("[error] --bgm-volume must be between 0 and 1")
+        return 2
+    if not VOICE_PATTERN.fullmatch(voice):
+        _eprint(
+            f"[error] --voice is not an edge-tts voice name like 'ko-KR-SunHiNeural': {voice!r}"
+        )
+        return 2
+    if not RATE_PATTERN.fullmatch(rate):
+        _eprint(f"[error] --rate must look like '+0%' or '-7%', not {rate!r}")
         return 2
 
     caption_path: Optional[Path] = None
@@ -530,12 +561,18 @@ def _cmd_subtitles(args: argparse.Namespace) -> int:
         for scene, caption in zip(script.scenes, scenes)
         if args.audio_dir and caption.audio is None
     ]
-    cues = build_cues(
-        scenes,
-        tail_pad=script.tail_pad,
-        wrap=args.wrap,
-        include_hidden=args.include_hidden,
-    )
+    try:
+        cues = build_cues(
+            scenes,
+            tail_pad=script.tail_pad,
+            wrap=args.wrap,
+            include_hidden=args.include_hidden,
+        )
+    except RenderError as exc:
+        # A corrupt --audio-dir file used to escape as a traceback when a
+        # scene without 'duration' needed its length.
+        _eprint(f"[error] {exc}")
+        return 4
     if not cues:
         _eprint("[error] nothing to caption: every scene is hidden or has empty text")
         return 2
@@ -668,6 +705,7 @@ def _cmd_preview(args: argparse.Namespace) -> int:
             targets.append((index, folder / f"{script.slug}_{name}.png"))
 
     width, height = RATIO_SIZES[ratio]
+    position_override = args.subtitle_position
     for index, _ in targets:
         image = script.scenes[index - 1].image
         # A still preview needs the image only; a missing bgm/overlay does not
@@ -685,7 +723,9 @@ def _cmd_preview(args: argparse.Namespace) -> int:
                 ratio=ratio,
                 font_path=args.font,
                 subtitles=not args.no_subtitles,
-                position=scene.subtitle_position or script.subtitle_position,
+                position=position_override
+                or scene.subtitle_position
+                or script.subtitle_position,
             )
             written.append({"scene": index, "id": scene.id, "path": str(path)})
     except (PreviewError, OSError) as exc:

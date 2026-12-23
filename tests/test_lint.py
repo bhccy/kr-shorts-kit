@@ -199,19 +199,19 @@ def test_caption_width_and_line_limit_are_configurable(tmp_path):
     assert "caption-overflow" in codes(narrow)
 
 
-def test_audio_dir_checks_narration_files(tmp_path):
+def test_audio_dir_checks_narration_files(tmp_path, make_tone):
     write_images(tmp_path)
     script = write_script(tmp_path, [_scene(1), _scene(2)])
     audio = tmp_path / "vo"
     audio.mkdir()
-    (audio / "01.mp3").write_bytes(b"")
+    make_tone(audio / "01.wav", seconds=0.5)
 
     report = lint_script(script, audio_dir=audio)
     assert [issue.code for issue in report.errors] == ["missing-narration"]
     assert report.errors[0].scene == 2
     assert "02.mp3/.wav/.m4a" in report.errors[0].message
 
-    (audio / "02.m4a").write_bytes(b"")
+    make_tone(audio / "02.wav", seconds=0.5)
     assert lint_script(script, audio_dir=audio).issues == []
 
 
@@ -397,3 +397,126 @@ def test_utf8_bom_script_is_linted(tmp_path):
     report = lint_script(path)
     assert codes(report) == ["unsupported-chars"]
     assert "🔥" in report.warnings[0].message
+
+
+def test_unknown_top_level_key_is_a_warning_with_a_suggestion(tmp_path):
+    write_images(tmp_path)
+    script = write_script(tmp_path, [_scene(1), _scene(2)], titel="오타")
+    report = lint_script(script)
+    assert report.ok is True
+    assert codes(report) == ["unknown-key"]
+    issue = report.warnings[0]
+    assert issue.scene is None
+    assert "unknown top-level key 'titel'" in issue.message
+    assert "did you mean 'title'?" in issue.message
+    assert "ignored" in issue.message
+
+
+def test_unknown_scene_key_is_reported_on_that_scene(tmp_path):
+    write_images(tmp_path)
+    script = write_script(tmp_path, [_scene(1), _scene(2, durtion=2.0)])
+    report = lint_script(script)
+    assert codes(report) == ["unknown-key"]
+    issue = report.warnings[0]
+    assert issue.scene == 2 and issue.scene_id == "02"
+    assert "did you mean 'duration'?" in issue.message
+
+
+def test_unknown_key_without_a_close_match_has_no_suggestion(tmp_path):
+    write_images(tmp_path)
+    script = write_script(tmp_path, [_scene(1), _scene(2, completely_new_field="x")])
+    report = lint_script(script)
+    assert codes(report) == ["unknown-key"]
+    message = report.warnings[0].message
+    assert "completely_new_field" in message
+    assert "did you mean" not in message
+
+
+def test_multiple_unknown_keys_are_each_reported(tmp_path):
+    write_images(tmp_path)
+    script = write_script(tmp_path, [_scene(1, foo=1, bar=2), _scene(2)])
+    report = lint_script(script)
+    assert codes(report) == ["unknown-key", "unknown-key"]
+    assert {issue.scene for issue in report.warnings} == {1}
+
+
+def test_every_known_key_is_accepted_quietly(tmp_path, make_tone):
+    write_images(tmp_path)
+    audio = _audio_dir(tmp_path, make_tone, **{"01": 0.5, "02": 0.5})
+    (tmp_path / "overlays").mkdir()
+    (tmp_path / "overlays" / "01.png").write_bytes(b"")
+    (tmp_path / "bgm.wav").write_bytes(b"")
+    scenes = [
+        {
+            "id": "01",
+            "text": "첫 장면입니다.",
+            "image": "images/01.jpg",
+            "duration": 1.0,
+            "badge": "배지",
+            "subtitle": True,
+            "subtitle_position": "top",
+            "narration": "첫 장면입니다.",
+            "overlay": "overlays/01.png",
+        },
+        {"id": "02", "text": "둘째 장면입니다.", "image": "images/02.jpg", "duration": 1.0},
+    ]
+    script = write_script(
+        tmp_path,
+        scenes,
+        voice="ko-KR-SunHiNeural",
+        rate="-7%",
+        bgm="bgm.wav",
+        bgm_volume=0.2,
+        fps=30,
+        fade=0.3,
+        tail_pad=0.2,
+        subtitle_position="bottom",
+    )
+    assert codes(lint_script(script, audio_dir=audio)) == []
+
+
+def test_unreadable_narration_is_an_error(tmp_path):
+    write_images(tmp_path)
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (audio / "01.mp3").write_bytes(b"not audio")
+    (audio / "02.mp3").write_bytes(b"not audio")
+    script = write_script(tmp_path, [_scene(1), _scene(2)])
+    report = lint_script(script, audio_dir=audio)
+    assert report.ok is False
+    assert [issue.code for issue in report.errors] == [
+        "unreadable-narration",
+        "unreadable-narration",
+    ]
+    assert "could not read narration audio" in report.errors[0].message
+    assert report.errors[0].scene == 1 and report.errors[0].scene_id == "01"
+
+
+def test_unreadable_narration_with_duration_still_reports_and_uses_duration(tmp_path):
+    write_images(tmp_path)
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (audio / "01.mp3").write_bytes(b"not audio")
+    script = write_script(tmp_path, [_scene(1, duration=1.0)])
+    report = lint_script(script, audio_dir=audio)
+    assert codes(report) == ["unreadable-narration"]
+    assert report.estimated_duration == pytest.approx(1.0)
+
+
+def test_readable_narration_is_quiet(tmp_path, make_tone):
+    write_images(tmp_path)
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    make_tone(audio / "01.wav", seconds=0.5)
+    make_tone(audio / "02.wav", seconds=0.5)
+    script = write_script(tmp_path, [_scene(1), _scene(2)])
+    assert lint_script(script, audio_dir=audio).issues == []
+
+
+def test_missing_narration_is_not_reported_as_unreadable(tmp_path):
+    write_images(tmp_path)
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    script = write_script(tmp_path, [_scene(1)])
+    report = lint_script(script, audio_dir=audio)
+    assert codes(report) == ["missing-narration"]

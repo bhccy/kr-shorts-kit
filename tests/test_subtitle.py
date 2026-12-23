@@ -160,3 +160,56 @@ class TestOverlay:
         assert find_unsupported_chars("자막") == []
         image = render_overlay("자막", font_path=None)
         assert image.size == (1080, 1920)
+
+
+class TestBadgeFit:
+    def test_long_badge_stays_inside_the_side_margins(self):
+        # Regression: a 40-syllable badge was drawn wider than the 1080 px
+        # canvas and clipped at both edges.
+        image = render_overlay("본문", badge="가" * 40, position="top", scrim=False)
+        alpha = image.getchannel("A")
+        assert alpha.crop((0, 0, 80, image.height)).getbbox() is None
+        assert alpha.crop((1000, 0, 1080, image.height)).getbbox() is None
+        assert image.getbbox() is not None
+
+    def test_long_badge_is_shrunk_not_dropped(self):
+        short = render_overlay("본문", badge="짧은 배지", position="top", scrim=False)
+        long = render_overlay("본문", badge="가" * 30, position="top", scrim=False)
+        short_box = short.getbbox()
+        long_box = long.getbbox()
+        assert long_box[2] - long_box[0] > short_box[2] - short_box[0]
+        assert long_box[3] - long_box[1] > 0
+
+    def test_very_long_badge_is_truncated_to_fit(self):
+        image = render_overlay("본문", badge="가" * 300, position="top", scrim=False)
+        alpha = image.getchannel("A")
+        assert alpha.crop((0, 0, 80, image.height)).getbbox() is None
+        assert alpha.crop((1000, 0, 1080, image.height)).getbbox() is None
+        assert image.getbbox() is not None
+
+    def test_long_badge_fits_in_bottom_position(self):
+        image = render_overlay("본문", badge="가" * 40, position="bottom", scrim=False)
+        alpha = image.getchannel("A")
+        assert alpha.crop((0, 0, 80, image.height)).getbbox() is None
+        assert alpha.crop((1000, 0, 1080, image.height)).getbbox() is None
+
+    def test_long_badge_fits_the_4_5_canvas(self):
+        image = render_overlay("본문", badge="가" * 40, ratio="4:5", position="top", scrim=False)
+        alpha = image.getchannel("A")
+        assert alpha.crop((0, 0, 64, image.height)).getbbox() is None
+        assert alpha.crop((1016, 0, 1080, image.height)).getbbox() is None
+
+    def test_short_badge_keeps_its_margin(self):
+        image = render_overlay("본문", badge="저장", position="top", scrim=False)
+        alpha = image.getchannel("A")
+        assert alpha.crop((0, 0, 80, image.height)).getbbox() is None
+
+    @pytest.mark.parametrize("align", ["middle", "justify", ""])
+    def test_unknown_align_is_rejected(self, align):
+        with pytest.raises(ValueError) as excinfo:
+            render_overlay("문장", align=align)
+        assert "left, center, right" in str(excinfo.value)
+
+    def test_every_alignment_renders(self):
+        for align in ("left", "center", "right"):
+            assert render_overlay("문장", align=align, scrim=False).getbbox() is not None

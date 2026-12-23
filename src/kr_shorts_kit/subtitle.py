@@ -25,6 +25,7 @@ from typing import Callable, Iterable, Optional, Sequence
 __all__ = [
     "RATIO_SIZES",
     "SUBTITLE_POSITIONS",
+    "SUBTITLE_ALIGNS",
     "strip_unsupported_chars",
     "find_unsupported_chars",
     "has_unsupported_chars",
@@ -47,6 +48,14 @@ DEFAULT_RATIO = "9:16"
 #: Where the subtitle block sits on the canvas. ``top`` keeps the caption out
 #: of the Shorts/Reels UI strip at the bottom of the screen.
 SUBTITLE_POSITIONS = ("top", "center", "bottom")
+
+#: Text alignment accepted by :func:`render_overlay`.
+SUBTITLE_ALIGNS = ("left", "center", "right")
+
+#: Badge font size relative to the subtitle font size, and the smallest it may
+#: shrink to before the badge text is cut with an ellipsis.
+BADGE_FONT_RATIO = 0.52
+BADGE_MIN_FONT_RATIO = 0.30
 
 #: Symbols that Korean fonts (NanumGothic, Noto Sans KR, Apple SD Gothic Neo,
 #: Malgun Gothic) practically always contain. Everything else outside the
@@ -411,6 +420,46 @@ def _scrim_gradient(width: int, height: int, start_ratio: float, max_alpha: int,
     return gradient.resize((width, height))
 
 
+def _badge_metrics(draw, text: str, font, size: int) -> tuple[int, int]:
+    """Pill width and height for ``text`` at badge ``size`` px."""
+    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=0)
+    pad_x = max(2, int(round(size * 0.80)))
+    pad_y = max(1, int(round(size * 0.38)))
+    return (bbox[2] - bbox[0]) + 2 * pad_x, (bbox[3] - bbox[1]) + 2 * pad_y
+
+
+def _fit_badge(
+    draw,
+    text: str,
+    *,
+    font_path: Optional[str | Path],
+    font_size: int,
+    max_width: int,
+):
+    """Shrink (then trim) a badge so its pill stays inside the canvas margins.
+
+    A long badge used to be drawn wider than the 1080 px canvas and clipped at
+    both edges. The font size steps down from :data:`BADGE_FONT_RATIO` of the
+    subtitle size to :data:`BADGE_MIN_FONT_RATIO`; if the text is still wider
+    than ``max_width`` it is cut and ends with ``…``.
+
+    Returns ``(font, text, pill_width, pill_height)``.
+    """
+    limit = max(1, int(max_width))
+    size = max(10, int(round(font_size * BADGE_FONT_RATIO)))
+    min_size = max(8, int(round(font_size * BADGE_MIN_FONT_RATIO)))
+    font = load_font(size, font_path, bold=True)
+    box_w, box_h = _badge_metrics(draw, text, font, size)
+    while box_w > limit and size > min_size:
+        size -= 1
+        font = load_font(size, font_path, bold=True)
+        box_w, box_h = _badge_metrics(draw, text, font, size)
+    while box_w > limit and len(text) > 1:
+        text = (text[:-2].rstrip() if len(text) > 2 else "") + "…"
+        box_w, box_h = _badge_metrics(draw, text, font, size)
+    return font, text, box_w, box_h
+
+
 def render_overlay(
     text: str,
     *,
@@ -443,6 +492,10 @@ def render_overlay(
     if position not in SUBTITLE_POSITIONS:
         raise ValueError(
             f"unknown position {position!r}; use one of {', '.join(SUBTITLE_POSITIONS)}"
+        )
+    if align not in SUBTITLE_ALIGNS:
+        raise ValueError(
+            f"unknown align {align!r}; use one of {', '.join(SUBTITLE_ALIGNS)}"
         )
     if size is None:
         try:
@@ -498,15 +551,17 @@ def render_overlay(
     badge_box = None
     badge_text = strip_unsupported_chars(badge) if badge else ""
     if badge_text:
-        badge_font = load_font(int(font_size * 0.52), font_path, bold=True)
-        bbox = draw.textbbox((0, 0), badge_text, font=badge_font, stroke_width=0)
-        pad_x = int(font_size * 0.42)
-        pad_y = int(font_size * 0.20)
-        bw = bbox[2] - bbox[0] + 2 * pad_x
-        bh = bbox[3] - bbox[1] + 2 * pad_y
-        gap = int(font_size * 0.45)
+        badge_font, badge_text, bw, bh = _fit_badge(
+            draw,
+            badge_text,
+            font_path=font_path,
+            font_size=font_size,
+            max_width=width - 2 * margin,
+        )
+        gap = int(round(font_size * 0.45))
     else:
         badge_font = None
+        bw = bh = 0
         gap = 0
 
     if position == "top":

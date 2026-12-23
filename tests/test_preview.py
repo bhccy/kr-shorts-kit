@@ -403,3 +403,46 @@ class TestPreviewCli:
             main(["--help"])
         assert excinfo.value.code == 0
         assert "preview" in capsys.readouterr().out
+
+    def test_subtitle_position_flag_overrides_scene_and_script(self, tmp_path, make_image, capsys):
+        write_images(tmp_path, make_image)
+        scenes = [
+            {
+                "id": "01",
+                "text": "첫 장면",
+                "image": "images/01.jpg",
+                "subtitle_position": "center",
+            },
+            {"id": "02", "text": "둘째 장면", "image": "images/02.jpg"},
+        ]
+        script = write_script(tmp_path, scenes=scenes, subtitle_position="bottom")
+        folder = tmp_path / "shots"
+        assert main(
+            ["preview", str(script), "-o", str(folder), "--subtitle-position", "top", "-q"]
+        ) == 0
+        capsys.readouterr()
+        loaded = load_script(script)
+        targets = (
+            (0, folder / "미리보기_테스트_01.png"),
+            (1, folder / "미리보기_테스트_02.png"),
+        )
+        for index, path in targets:
+            with Image.open(path) as opened:
+                written = opened.convert("RGB")
+            assert not differs(written, render_preview(loaded.scenes[index], position="top"))
+
+    def test_preview_help_lists_subtitle_position(self, capsys):
+        with pytest.raises(SystemExit) as excinfo:
+            main(["preview", "--help"])
+        assert excinfo.value.code == 0
+        assert "--subtitle-position" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("position", ["middle", "upper"])
+    def test_preview_rejects_unknown_subtitle_position(
+        self, tmp_path, make_image, capsys, position
+    ):
+        write_images(tmp_path, make_image)
+        script = write_script(tmp_path)
+        with pytest.raises(SystemExit) as excinfo:
+            main(["preview", str(script), "--subtitle-position", position])
+        assert excinfo.value.code == 2

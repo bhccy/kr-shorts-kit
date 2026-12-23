@@ -294,6 +294,92 @@ def test_bad_scene_subtitle_position_is_rejected(tmp_path, position):
     assert "not " in message
 
 
+@pytest.mark.parametrize("rate", ["+0%", "-7%", "+20%"])
+def test_valid_rate_is_stored(tmp_path, rate):
+    script = load_script(write_script(tmp_path, rate=rate))
+    assert script.rate == rate
+
+
+def test_rate_is_stripped(tmp_path):
+    script = load_script(write_script(tmp_path, rate=" -7% "))
+    assert script.rate == "-7%"
+
+
+@pytest.mark.parametrize("rate", ["fast", "7%", "-7", "+7.5%", "0%", "-7 %"])
+def test_bad_rate_is_rejected(tmp_path, rate):
+    # edge-tts raises ValueError for these only after overlays were rendered.
+    path = write_script(tmp_path, rate=rate)
+    with pytest.raises(ScriptError) as excinfo:
+        load_script(path)
+    assert "'rate' must look like" in str(excinfo.value)
+
+
+def test_default_voice_matches_the_edge_tts_pattern(tmp_path):
+    script = load_script(write_script(tmp_path))
+    assert script.voice == "ko-KR-SunHiNeural"
+    assert load_script(write_script(tmp_path, voice="ko-KR-SunHiNeural")).voice == "ko-KR-SunHiNeural"
+
+
+def test_full_microsoft_voice_name_is_accepted(tmp_path):
+    full = "Microsoft Server Speech Text to Speech Voice (ko-KR, SunHiNeural)"
+    assert load_script(write_script(tmp_path, voice=full)).voice == full
+
+
+@pytest.mark.parametrize(
+    "voice", ["SunHiNeural", "ko-KR-SunHi", "ko-kr-sunhineural", "ko-KR-SunHiNeural!"]
+)
+def test_bad_voice_is_rejected(tmp_path, voice):
+    path = write_script(tmp_path, voice=voice)
+    with pytest.raises(ScriptError) as excinfo:
+        load_script(path)
+    assert "'voice' is not an edge-tts voice name" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("title", [123, ["제목"], {"a": 1}])
+def test_non_string_title_is_rejected(tmp_path, title):
+    path = write_script(tmp_path, title=title)
+    with pytest.raises(ScriptError) as excinfo:
+        load_script(path)
+    assert "'title' must be a string" in str(excinfo.value)
+
+
+def test_null_title_becomes_empty(tmp_path):
+    path = write_script(tmp_path, title=None)
+    assert load_script(path).title == ""
+
+
+def test_non_string_scene_id_is_rejected(tmp_path):
+    path = write_script(tmp_path, [dict(SCENE, id=5)])
+    with pytest.raises(ScriptError) as excinfo:
+        load_script(path)
+    assert "scene 1 'id' must be a string" in str(excinfo.value)
+
+
+def test_scene_id_is_stripped(tmp_path):
+    script = load_script(write_script(tmp_path, [dict(SCENE, id=" 07 ")]))
+    assert script.scenes[0].id == "07"
+
+
+def test_blank_scene_id_falls_back_to_the_index(tmp_path):
+    script = load_script(write_script(tmp_path, [dict(SCENE, id="   ")]))
+    assert script.scenes[0].id == "01"
+
+
+def test_find_narration_does_not_escape_the_audio_dir(tmp_path):
+    audio = tmp_path / "vo"
+    audio.mkdir()
+    (tmp_path / "outside.wav").write_bytes(b"")
+    assert find_narration("../outside", audio) is None
+    assert find_narration(str(tmp_path / "outside"), audio) is None
+
+
+def test_find_narration_allows_a_subfolder_inside_the_audio_dir(tmp_path):
+    audio = tmp_path / "vo"
+    (audio / "intro").mkdir(parents=True)
+    (audio / "intro" / "01.wav").write_bytes(b"")
+    assert find_narration("intro/01", audio).name == "01.wav"
+
+
 def test_version_matches_pyproject():
     import re
     from kr_shorts_kit import __version__

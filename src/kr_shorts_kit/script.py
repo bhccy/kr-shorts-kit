@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -45,6 +46,10 @@ from .tts import DEFAULT_RATE, DEFAULT_VOICE
 
 __all__ = [
     "NARRATION_SUFFIXES",
+    "RATE_PATTERN",
+    "SCENE_KEYS",
+    "TOP_LEVEL_KEYS",
+    "VOICE_PATTERN",
     "Scene",
     "Script",
     "ScriptError",
@@ -54,6 +59,41 @@ __all__ = [
 
 #: File suffixes ``--audio-dir`` looks for, in order, per scene id.
 NARRATION_SUFFIXES = (".mp3", ".wav", ".m4a")
+
+#: Keys ``script.json`` understands. Anything else is ignored by the loader,
+#: so ``kr-shorts lint`` uses these to report typos as ``unknown-key``.
+TOP_LEVEL_KEYS = (
+    "title",
+    "ratio",
+    "voice",
+    "rate",
+    "bgm",
+    "bgm_volume",
+    "fps",
+    "fade",
+    "tail_pad",
+    "subtitle_position",
+    "scenes",
+)
+SCENE_KEYS = (
+    "id",
+    "text",
+    "image",
+    "duration",
+    "badge",
+    "subtitle",
+    "subtitle_position",
+    "narration",
+    "overlay",
+)
+
+#: Formats ``edge-tts`` accepts for ``rate`` and ``voice`` (see edge_tts's
+#: TTSConfig). Checking them here turns a TTS-time ValueError into a
+#: script error before any overlay or network call is made.
+RATE_PATTERN = re.compile(r"^[+-]\d+%$")
+VOICE_PATTERN = re.compile(
+    r"^(?:[a-z]{2,}-[A-Z]{2,}-.+Neural|Microsoft Server Speech Text to Speech Voice \(.+,.+\))$"
+)
 
 
 class ScriptError(ValueError):
@@ -110,11 +150,23 @@ def find_narration(scene_id: str, audio_dir: str | Path) -> Optional[Path]:
 
     ``--audio-dir`` is how a creator reuses narration they already made, so
     the CLI and the linter have to agree on which file a scene would get.
+
+    A scene id is a file name, not a path: an id such as ``../other`` must
+    not reach a file outside ``audio_dir`` (nor follow a symlink out of it),
+    so any candidate whose resolved path leaves the folder is skipped.
     """
     audio_dir = Path(audio_dir)
+    try:
+        root = audio_dir.resolve()
+    except OSError:  # pragma: no cover - unresolvable working directory
+        return None
     for suffix in NARRATION_SUFFIXES:
         candidate = audio_dir / f"{scene_id}{suffix}"
-        if candidate.exists():
+        try:
+            resolved = candidate.resolve()
+        except OSError:  # pragma: no cover - symlink loop, permission error
+            continue
+        if resolved.is_relative_to(root) and candidate.exists():
             return candidate
     return None
 
@@ -260,6 +312,13 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
             scene_position = _position(
                 path, scene_position, "subtitle_position", where=f"scene {index} "
             )
+        raw_id = raw.get("id")
+        if raw_id is None:
+            scene_id = f"{index:02d}"
+        elif not isinstance(raw_id, str):
+            raise ScriptError(f"{path}: scene {index} 'id' must be a string")
+        else:
+            scene_id = raw_id.strip() or f"{index:02d}"
         scenes.append(
             Scene(
                 text=strip_unsupported_chars(raw_text),
@@ -269,7 +328,7 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
                 subtitle=_boolean(path, raw, "subtitle", True, index=index),
                 overlay=_resolve(base, overlay, "overlay", index) if overlay else None,
                 narration=narration,
-                id=str(raw.get("id") or f"{index:02d}"),
+                id=scene_id,
                 subtitle_position=scene_position,
             )
         )
@@ -300,14 +359,31 @@ def load_script(path: str | Path, *, require_images: bool = False) -> Script:
     for key, value in (("voice", voice), ("rate", rate)):
         if not isinstance(value, str) or not value.strip():
             raise ScriptError(f"{path}: '{key}' must be a non-empty string")
+    voice = voice.strip()
+    rate = rate.strip()
+    if not RATE_PATTERN.fullmatch(rate):
+        raise ScriptError(
+            f"{path}: 'rate' must look like '+0%' or '-7%', not {rate!r}"
+        )
+    if not VOICE_PATTERN.fullmatch(voice):
+        raise ScriptError(
+            f"{path}: 'voice' is not an edge-tts voice name like "
+            f"'ko-KR-SunHiNeural', not {voice!r}"
+        )
 
     subtitle_position = _position(
         path, data.get("subtitle_position", "bottom"), "subtitle_position"
     )
 
+    title = data.get("title", "")
+    if title is None:
+        title = ""
+    if not isinstance(title, str):
+        raise ScriptError(f"{path}: 'title' must be a string")
+
     return Script(
         path=path,
-        title=str(data.get("title", "")),
+        title=title,
         ratio=ratio,
         voice=voice,
         rate=rate,

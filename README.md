@@ -35,13 +35,13 @@ kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp
 
 - **대본 하나로 영상 완성** — `script.json`의 장면마다 이미지·자막·배지·길이를 지정
 - **한국어 TTS** — `edge-tts` (`ko-KR-SunHiNeural` 기본, `--rate=-7%`로 차분하게), 재시도 포함
-- **자막 자동 생성** — Pillow로 투명 PNG 오버레이(스크림·외곽선·배지)를 만들어 ffmpeg로 합성. `subtitle_position`으로 자막을 위·가운데·아래에 둘 수 있음
+- **자막 자동 생성** — Pillow로 투명 PNG 오버레이(스크림·외곽선·배지)를 만들어 ffmpeg로 합성. `subtitle_position`으로 자막을 위·가운데·아래에 둘 수 있고, 긴 배지 문구는 캔버스 안에 들어오게 자동으로 줄어듦
 - **자막 파일 내보내기** — 영상과 같은 타임라인의 SRT/VTT를 내보내 유튜브 자동 자막 대신 올리거나 CapCut·프리미어에서 다시 편집 (`build --captions`로 렌더와 동시에 뽑으면 큐 시간이 영상과 정확히 일치)
 - **렌더 전 미리보기** — `kr-shorts preview`가 ffmpeg·TTS 없이 장면 이미지와 자막·배지를 Pillow만으로 합쳐 정지 화면(PNG/JPG)으로 저장
-- **렌더 전 점검** — `kr-shorts lint`가 이모지 때문에 사라질 글자, 겹친 장면 `id`, 화면을 덮는 자막, `duration`보다 길어 잘리는 내레이션, 없는 파일을 미리 잡음
+- **렌더 전 점검** — `kr-shorts lint`가 이모지 때문에 사라질 글자, 겹친 장면 `id`, 화면을 덮는 자막, `duration`보다 길어 잘리는 내레이션, 오타 낸 키(`unknown-key`), ffmpeg가 읽지 못하는 내레이션 파일(`unreadable-narration`), 없는 파일을 미리 잡음
 - **두 가지 프리셋** — 9:16 / 4:5, 어떤 비율의 이미지든 `scale`+`crop`으로 꽉 차게
 - **드라이런** — 네트워크·ffmpeg 없이 `--dry-run`으로 장면·길이·누락 파일만 확인
-- **오프라인 테스트 266개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
+- **오프라인 테스트 325개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
 
 ## 설치
 
@@ -68,7 +68,7 @@ pip install -e ".[dev]"
 
 ```bash
 kr-shorts check-font
-# kr-shorts 0.5.0 (Python 3.12.4)
+# kr-shorts 0.6.0 (Python 3.12.4)
 # ffmpeg : /.../imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2
 # font   : /usr/share/fonts/truetype/nanum/NanumGothic.ttf
 # overlay: OK
@@ -133,6 +133,7 @@ kr-shorts lint <script.json> [options]
 kr-shorts preview <script.json> [options]
 kr-shorts check-font [--font PATH] [--json]
 kr-shorts --version
+python -m kr_shorts_kit <command>   # 같은 CLI (설치 없이 PYTHONPATH=src로도 실행)
 ```
 
 | 옵션 | 설명 |
@@ -150,6 +151,7 @@ kr-shorts --version
 | `--dry-run` | TTS·ffmpeg 없이 계획만 JSON으로 출력 |
 | `--audio-dir DIR` | 이미 만든 내레이션 재사용 (`<장면 id>.mp3/.wav`) |
 | `--no-subtitles` | 자막 오버레이를 굽지 않음 (원본 이미지로만) |
+| `--subtitle-position {top,center,bottom}` | 모든 장면의 자막 위치를 이 값으로 덮어씀 (장면별 설정보다 우선) |
 | `--no-trim` | 무음 트리밍 생략 |
 | `--font PATH` | 자막용 한글 폰트 지정 |
 | `--keep-audio DIR` | 생성된 TTS·오버레이 PNG 보관 |
@@ -160,6 +162,11 @@ kr-shorts --version
 `build --dry-run` 계획 JSON에는 `subtitle_position`이 들어가고, `--audio-dir`를 함께 주면
 빠진 내레이션 id 목록(`missing_narration`)이 추가됩니다. `--audio-dir`에 없는 내레이션 파일이
 있으면 실제 `build`는 렌더 전에 종료 코드 `2`로 멈춥니다.
+
+`rate`는 `+0%`/`-7%` 형식, `voice`는 `ko-KR-SunHiNeural` 같은 edge-tts 이름이어야 합니다.
+대본의 값과 `--voice`/`--rate` 플래그를 렌더 전에 검사해, 어긋나면 TTS 단계(종료 코드 `3`)까지
+가지 않고 종료 코드 `2`로 알려 줍니다. `--subtitle-position`은 장면별 `subtitle_position`까지
+모두 덮어씁니다.
 
 ## 렌더 전 점검 — `kr-shorts lint`
 
@@ -190,7 +197,9 @@ lint: script.json  (12월 청년 혜택 3가지, 9:16)
 | `missing-image` | 오류 | 이미지 파일이 없음 (`build`도 여기서 멈춤) |
 | `missing-bgm` | 오류 | `bgm` 파일이 없음 |
 | `missing-narration` | 오류 | `--audio-dir`에 `<id>.mp3/.wav/.m4a`가 없음 |
+| `unreadable-narration` | 오류 | `--audio-dir`의 내레이션 파일을 ffmpeg가 읽지 못함 — 빌드도 이 파일에서 실패 |
 | `duplicate-id` | 오류 | 장면 `id`가 겹침 — `--audio-dir`가 같은 음성을 두 장면에 넣음 |
+| `unknown-key` | 경고 | 대본의 모르는 키(오타) — 로더가 무시하므로 가까운 키를 `did you mean …?`로 제안 |
 | `unsupported-chars` | 경고 | 한글 폰트가 못 그려 자막에서 사라질 문자 (`text`·`narration`·`badge`) |
 | `clamped-duration` | 경고 | `duration`이 0.6초 미만이라 0.6초로 늘어남 |
 | `caption-overflow` | 경고 | 자막이 `--caption-width`(기본 20자)에서 `--max-caption-lines`(기본 2줄)를 넘어 화면을 덮음 |
@@ -244,12 +253,14 @@ preview: output/previews/산책_코스_02.png  (scene 2 (02), 1080x1920)
 | `--ratio {9:16,4:5}` | 캔버스 프리셋 (대본 값보다 우선) |
 | `--font PATH` | 자막용 한글 폰트 지정 |
 | `--no-subtitles` | 자막 오버레이를 그리지 않음 (장면 `overlay`는 그대로 적용) |
+| `--subtitle-position {top,center,bottom}` | 모든 장면의 자막 위치를 이 값으로 덮어씀 (장면별 설정보다 우선) |
 | `--json` | 저장한 경로 목록을 JSON으로 출력 |
 | `-q, --quiet` | 저장한 경로만 출력 |
 
 `-o`에 이미지 확장자가 붙으면 장면 하나만 저장하고(`--scene` 필요), 폴더·확장자 없음이면
 `<제목>_<장면 id>.png`로 저장합니다. `"subtitle": false` 장면은 미리보기에서도 자막이 빠지고,
-자막 위치는 장면 `subtitle_position` → 최상위 `subtitle_position` → `bottom` 순서로 정합니다.
+자막 위치는 `--subtitle-position` → 장면 `subtitle_position` → 최상위 `subtitle_position` →
+`bottom` 순서로 정합니다.
 종료 코드는 `0` 성공 · `2` 대본/인자 오류(없는 이미지 포함) · `4` 이미지를 읽거나 쓰지 못함.
 
 ## 자막 파일 내보내기 (SRT · VTT)
@@ -348,7 +359,10 @@ captions: out/산책코스.srt  (5 cues, 17.6s, srt)
 
 `text`·`narration`·`badge`는 문자열, `subtitle`은 JSON `true`/`false`(0/1 축약 가능)여야
 합니다. `fps`는 양의 정수, `fade`·`tail_pad`는 0 이상이어야 하고, `subtitle_position`은
-`top`·`center`·`bottom` 중 하나여야 합니다. 어긋난 값은 렌더 전에 종료 코드 `2`로 알려 줍니다.
+`top`·`center`·`bottom` 중 하나여야 합니다. `rate`는 `+0%`/`-7%` 형식, `voice`는
+`ko-KR-SunHiNeural` 같은 edge-tts 이름(또는 `Microsoft Server Speech Text to Speech Voice (ko-KR, SunHiNeural)` 전체 이름)이어야 합니다.
+`title`·`id`는 문자열이어야 하고 `id` 양끝 공백은 지워집니다(비어 있으면 `01`, `02`…).
+어긋난 값은 렌더 전에 종료 코드 `2`로 알려 줍니다.
 `"subtitle": "false"`처럼 따옴표로 감싼 문자열은 오류로 막습니다 — `bool("false")`가 참이라
 숨긴 장면이 그대로 나오기 때문입니다. `"duration": true` 같은 불리언, `1e999`로 넘쳐나는
 숫자, JSON이 아닌 `NaN`/`Infinity`도 거부합니다. 대본 파일은 UTF-8(윈도우 메모장의 BOM 허용)로
@@ -431,18 +445,21 @@ print(result.output, result.duration, result.width, result.height)
   `amix(normalize=0)` + `alimiter`로 내레이션을 덮지 않게 믹싱합니다.
 - **이모지 필터** — NFKC 정규화로 전각 문자를 반각으로 바꾸고, 한글 폰트가 보장하는
   문자 집합(한글·ASCII·일부 기호)만 남깁니다.
+- **배지 자동 맞춤** — 긴 배지 문구는 글자 크기를 줄여 캔버스 좌우 여백 안에 들어오게 하고,
+  그래도 넓으면 `…`로 잘라 가장자리에서 잘린 채 나오지 않게 합니다.
 
 ## 테스트
 
 ```bash
-pytest            # 266 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
+pytest            # 325 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
 ```
 
+- 저장소 루트의 `conftest.py`가 `src/`를 `sys.path` 앞에 두어, editable 설치가 없거나 다른 복사본이 설치돼 있어도 이 체크아웃의 코드로 테스트가 돕니다
 - 테스트는 실제 ffmpeg로 1~2초짜리 영상을 만들어 결과 길이·해상도까지 검증하고,
   같은 장면으로 뽑은 자막 파일의 마지막 큐가 영상 길이와 맞는지도 확인합니다
 - `build --captions`는 자막의 마지막 큐 끝 시간이 렌더된 mp4 길이와 같은지까지 검사합니다
-- `lint`는 ffmpeg 없이 도는 테스트로, 사라지는 문자·중복 `id`·짧은 `duration`·넘치는 자막·없는 파일·잘리는 내레이션을 각각 확인합니다
-- `preview`는 Pillow만으로 크롭·EXIF 회전·자막/배지 합성·`overlay` 합성·CLI 저장 경로까지 확인합니다
+- `lint`는 ffmpeg 없이 도는 테스트로, 사라지는 문자·중복 `id`·짧은 `duration`·넘치는 자막·없는 파일·잘리는 내레이션·오타 키·읽지 못하는 내레이션을 각각 확인합니다
+- `preview`는 Pillow만으로 크롭·EXIF 회전·자막/배지 합성·`overlay` 합성·긴 배지 자동 맞춤·`--subtitle-position` 덮어쓰기·CLI 저장 경로까지 확인합니다
 - `edge-tts` 호출은 테스트에서 일어나지 않습니다 (네트워크 불필요)
 - CI 워크플로 파일은 저장소에 포함하지 않습니다. 커밋 전에 로컬에서 `pytest`를 돌려 주세요
 
@@ -451,16 +468,16 @@ pytest            # 266 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg
 ```text
 kr-shorts-kit/
 ├── src/kr_shorts_kit/
-│   ├── subtitle.py   # 이모지 필터, 어절 줄바꿈, 오버레이 PNG
+│   ├── subtitle.py   # 이모지 필터, 어절 줄바꿈, 오버레이 PNG (배지 자동 맞춤)
 │   ├── tts.py        # edge-tts 래퍼 + 무음 트리밍
 │   ├── render.py     # 클립 렌더, concat, BGM 믹싱
 │   ├── captions.py   # 영상 타임라인 기준 SRT/VTT 내보내기
 │   ├── lint.py       # script.json 사전 점검 (kr-shorts lint)
 │   ├── preview.py    # 장면 정지 화면 미리보기 (kr-shorts preview)
 │   ├── script.py     # script.json 로딩/검증
-│   └── cli.py        # kr-shorts 명령
+│   └── cli.py        # kr-shorts 명령 (`python -m kr_shorts_kit` 진입점 포함)
 ├── examples/         # sample_script.json + 이미지 넣는 곳
-└── tests/            # 266 pytest 케이스
+└── tests/            # 325 pytest 케이스
 ```
 
 ## 기여
@@ -495,8 +512,9 @@ kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp
 Features: `edge-tts` Korean narration with retries, ffmpeg silence trimming,
 emoji/unsupported-glyph filtering, word-aware Korean line wrapping with an
 orphan-line guard, transparent subtitle/badge PNG overlays for 1080×1920 and
-1080×1350, per-clip fade in/out with concatenation instead of `xfade`, and
-optional BGM looped at 13% volume with fade in/out.
+1080×1350 (long badges shrink to fit the canvas), per-clip fade in/out with
+concatenation instead of `xfade`, and optional BGM looped at 13% volume with
+fade in/out.
 
 `--dry-run` prints the plan (scenes, durations, missing files) without network
 access or ffmpeg. `kr-shorts subtitles script.json` exports SRT/WebVTT captions
@@ -507,13 +525,17 @@ lengths from the clips it just rendered (trimmed narration included).
 reports characters a Korean font cannot draw (emoji dropped from subtitles),
 duplicate scene ids, durations below the 0.6 s minimum, subtitles that wrap past
 the canvas, narration cut off by a shorter explicit duration (with `--audio-dir`),
-and missing image/overlay/bgm/narration files, exiting 1 on errors (`--strict`
-also on warnings, `--json` for tooling).
+unknown keys such as `durtion` typos (`unknown-key`, with a did-you-mean hint),
+narration files ffmpeg cannot open (`unreadable-narration`), and missing
+image/overlay/bgm/narration files, exiting 1 on errors (`--strict` also on
+warnings, `--json` for tooling).
 `kr-shorts preview script.json` renders still frames (image + the same subtitle
 overlay) with Pillow only — no ffmpeg or TTS — to check framing and caption
 placement first (`--scene N`, `--ratio`, `--json`). Subtitles can sit `top`,
-`center` or `bottom` via `subtitle_position` (script or scene).
-Tests run offline: `pytest` (266 cases).
+`center` or `bottom` via `subtitle_position` (script or scene), and
+`--subtitle-position` on `build`/`preview` overrides every scene. `rate` and
+`voice` are validated against edge-tts formats before rendering.
+Tests run offline: `pytest` (325 cases).
 Requires Python 3.10+ and a Korean font on the system
 (`apt-get install fonts-nanum`); ffmpeg ships with `imageio-ffmpeg`.
 
