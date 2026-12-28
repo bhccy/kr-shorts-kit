@@ -4,15 +4,33 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![첫선 제1회 출품작](https://cheotseon.com/assets/expo/badge-1st.svg?v=2)](https://cheotseon.com/?booth=entry-mxtqfa4y-3x0ga&utm_source=badge&utm_medium=embed)
 
+**대본 JSON 하나 붙여 넣으면 쇼츠로 만들기 전에 자막이 깨질 곳·가릴 곳을 먼저 잡아 주고, 그대로 영상·자막 파일까지 뽑아 주는 한국어 쇼츠 파이프라인** — 설치 없이 브라우저에서 [docs/index.html](docs/index.html)을 열어 대본을 붙여 넣고 자막 줄과 안전 영역을 바로 확인할 수 있습니다.
+
+![kr-shorts-kit 오프라인 데모 미리보기](docs/preview.png)
+
+**바로 열어 보기** — [docs/index.html](docs/index.html) (단일 HTML, 외부 요청 0건, 오프라인 동작) · [docs/preview.png](docs/preview.png)
+
+**3초 요약**
+
+| Before | After |
+| --- | --- |
+| 이모지·특수문자가 자막에서 `□` 네모로 나옴 | `strip_unsupported_chars()` — 한글 폰트가 그릴 수 있는 글자만 남김 |
+| `다.` 한 글자만 다음 줄에 남음 | `wrap_korean_lines()` — 어절 단위 줄바꿈 + 외톨이 줄 재배치 |
+| 렌더를 끝내고 나서야 자막이 화면을 덮은 걸 발견 | `kr-shorts lint`·`kr-shorts report`가 렌더 전에 장면별로 미리 잡음 |
+| 영상과 자막 파일(SRT/VTT)의 타임라인이 어긋남 | `build --captions`가 방금 렌더한 클립 길이로 자막을 함께 저장 |
+
+```bash
+kr-shorts lint examples/sample_script.json --no-files   # 대본만 3초 만에 점검
+kr-shorts report examples/sample_script.json --no-files # 장면별 자막·안전 영역·문제를 단일 HTML 리포트로
+kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp3
+```
+
 한국어 쇼츠·릴스 영상을 **대본 JSON + 이미지 폴더**만으로 뽑아내는 파이프라인 CLI입니다.
 `edge-tts` 한국어 내레이션, 깨지지 않는 자막(이모지 필터 + 어절 단위 줄바꿈), 클립별 안정적인
 페이드 전환, 13% 볼륨의 BGM 자동 루프·믹싱을 한 줄 명령으로 처리하고, 영상과 같은 타임라인의
 자막 파일(SRT/VTT)까지 함께 뽑습니다. 렌더를 걸기 전에 대본을 점검하는 `kr-shorts lint`와
-ffmpeg 없이 한 장면을 정지 화면으로 미리 보는 `kr-shorts preview`도 들어 있습니다.
-
-```bash
-kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp3
-```
+그 결과를 보기 좋은 단일 HTML로 내보내는 `kr-shorts report`, ffmpeg 없이 한 장면을 정지
+화면으로 미리 보는 `kr-shorts preview`도 들어 있습니다.
 
 - 9:16 (1080×1920) — YouTube Shorts · Instagram Reels · TikTok
 - 4:5 (1080×1350) — Instagram 피드 영상
@@ -39,9 +57,11 @@ kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp
 - **자막 파일 내보내기** — 영상과 같은 타임라인의 SRT/VTT를 내보내 유튜브 자동 자막 대신 올리거나 CapCut·프리미어에서 다시 편집 (`build --captions`로 렌더와 동시에 뽑으면 큐 시간이 영상과 정확히 일치)
 - **렌더 전 미리보기** — `kr-shorts preview`가 ffmpeg·TTS 없이 장면 이미지와 자막·배지를 Pillow만으로 합쳐 정지 화면(PNG/JPG)으로 저장
 - **렌더 전 점검** — `kr-shorts lint`가 이모지 때문에 사라질 글자, 겹친 장면 `id`, 화면을 덮는 자막, `duration`보다 길어 잘리는 내레이션, 오타 낸 키(`unknown-key`), ffmpeg가 읽지 못하는 내레이션 파일(`unreadable-narration`), 없는 파일을 미리 잡음
+- **점검 리포트** — `kr-shorts report`가 장면별 자막·배지·안전 영역을 담은 단일 HTML 리포트를 씀 (오프라인, 외부 요청 0건)
+- **브라우저 데모** — [docs/index.html](docs/index.html)을 열면 설치 없이 대본을 붙여 넣어 `lint` 점검과 자막 안전 영역 미리보기를 바로 해 볼 수 있음
 - **두 가지 프리셋** — 9:16 / 4:5, 어떤 비율의 이미지든 `scale`+`crop`으로 꽉 차게
 - **드라이런** — 네트워크·ffmpeg 없이 `--dry-run`으로 장면·길이·누락 파일만 확인
-- **오프라인 테스트 325개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
+- **오프라인 테스트 373개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
 
 ## 설치
 
@@ -68,7 +88,7 @@ pip install -e ".[dev]"
 
 ```bash
 kr-shorts check-font
-# kr-shorts 0.6.0 (Python 3.12.4)
+# kr-shorts 0.7.0 (Python 3.12.4)
 # ffmpeg : /.../imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2
 # font   : /usr/share/fonts/truetype/nanum/NanumGothic.ttf
 # overlay: OK
@@ -130,6 +150,7 @@ done: out.mp4  (1080x1920, 18.3s, 5 scenes)
 kr-shorts build <script.json> [options]
 kr-shorts subtitles <script.json> [options]
 kr-shorts lint <script.json> [options]
+kr-shorts report <script.json> [options]
 kr-shorts preview <script.json> [options]
 kr-shorts check-font [--font PATH] [--json]
 kr-shorts --version
@@ -158,7 +179,7 @@ python -m kr_shorts_kit <command>   # 같은 CLI (설치 없이 PYTHONPATH=src�
 | `--keep-temp` | 중간 클립 보관 (디버깅) |
 | `-q, --quiet` | 결과 경로만 출력 |
 
-종료 코드: `0` 성공 · `1` `lint`가 문제를 찾음 · `2` 대본/인자 오류 · `3` 내레이션(TTS) 실패 · `4` 렌더 실패.
+종료 코드: `0` 성공 · `1` `lint`/`report`가 문제를 찾음 · `2` 대본/인자 오류 · `3` 내레이션(TTS) 실패 · `4` 렌더 실패.
 `build --dry-run` 계획 JSON에는 `subtitle_position`이 들어가고, `--audio-dir`를 함께 주면
 빠진 내레이션 id 목록(`missing_narration`)이 추가됩니다. `--audio-dir`에 없는 내레이션 파일이
 있으면 실제 `build`는 렌더 전에 종료 코드 `2`로 멈춥니다.
@@ -224,7 +245,71 @@ lint: script.json  (12월 청년 혜택 3가지, 9:16)
 `--audio-dir`를 주면 내레이션 파일의 실제 길이를 ffmpeg로 재어, 장면 `duration`보다 길면
 `narration-truncated` 경고를 냅니다. 렌더는 내레이션을 장면 길이에 맞춰 자르므로(`atrim`),
 이때는 문장 끝이 조용히 잘립니다 — `duration`을 내레이션 길이 이상으로 늘리거나 내레이션을
-줄이라고 알려 줍니다.
+줄이라고 알려 줍니다. `duration`이 0.6초 미만이라 렌더에서 0.6초로 늘어나는 장면은 늘어난
+길이를 기준으로 비교하므로, 0.6초 안에 들어가는 내레이션은 잘리지 않습니다.
+
+## 렌더 전 점검 리포트 — `kr-shorts report`
+
+`kr-shorts lint`의 결과를 터미널 글자 대신 **한 장의 오프라인 HTML**로 봅니다. 장면마다
+9:16/4:5 캔버스 위에 자막·배지가 실제로 그려질 위치와 줄바꿈을 보여 주고, 상단·하단 UI 가림
+영역과 프로필 그리드 3:4 안전 영역을 겹쳐 보여 줍니다. CSS·JavaScript가 파일 안에 인라인으로
+들어가고 외부 요청(`<script src>`·`<link>`·`@import`·`url(…)`·원격 URL)이 0건이라 서버나
+로그인 없이 파일을 열면 바로 동작합니다.
+
+```bash
+kr-shorts report script.json                    # → output/report.html
+kr-shorts report script.json -o report.html --title "12월 혜택 점검"
+kr-shorts report script.json --no-files --audio-dir vo/ --strict
+```
+
+```text
+report: output/report.html  (5 scenes, 0 error(s), 2 warning(s), 1 overflow(s))
+```
+
+- **장면 프레임** — 대본의 글자를 `render_overlay()`와 같은 여백·글자 크기(9:16 72px·80px,
+  4:5 64px·64px)로 줄바꿈해 자막 위치(`top`/`center`/`bottom`)에 그립니다. 프레임 위에서
+  전체 자막 위치를 바꿔 보거나 안전 영역 표시를 끌 수 있습니다.
+- **안전 영역** — 상단 UI 10%·하단 UI 25%(9:16)와 가운데 3:4 프로필 그리드 영역을 표시합니다.
+  4:5는 상단 6%·하단 12%, 가로 93.75%가 3:4 영역입니다.
+- **두 가지 자막 줄 수** — 점검 기준 줄(`--caption-width` 20자 기준 `caption-overflow`)과
+  **렌더 기준 줄**을 함께 보여 줍니다. 렌더 기준 줄은 오버레이가 실제로 쓰는 한 줄 폭
+  (`(가로 - 2×여백) ÷ 글자 크기` = 9:16에서 약 12.8자, 4:5에서 14.9자)으로 감은 줄 수라,
+  20자 점검은 통과해도 화면에서 3줄이 되는 자막을 `렌더 줄 넘침`으로 따로 표시합니다.
+  (예: 43자 자막은 20자 기준 2줄이지만 9:16 렌더 폭 기준 3줄)
+- **Before → After** — 이모지 때문에 제거된 글자를 원문에서 빨갛게 표시하고 실제 자막 글자를
+  보여 줍니다.
+
+| 옵션 | 설명 |
+| --- | --- |
+| `-o, --output PATH` | 출력 `.html` 파일 또는 기존 폴더 (기본: `output/report.html`) |
+| `--title 제목` | 리포트 제목 덮어쓰기 (기본: 대본 `title`) |
+| `--audio-dir DIR` | 내레이션 길이로 타임라인 계산 (`lint`·`build`와 같은 규칙) |
+| `--caption-width N` | 점검 기준 자막 한 줄 글자 수 (기본 20) |
+| `--max-caption-lines N` | 허용 자막 줄 수 (기본 2) |
+| `--no-files` | 이미지·오버레이·BGM 파일 확인 생략 |
+| `--strict` | 경고만 있어도 종료 코드 `1` |
+| `--json` | 파일 경로와 요약을 JSON으로 출력 |
+
+리포트는 파일을 쓴 뒤 오류가 있으면 종료 코드 `1`(파일은 남음), 없으면 `0`입니다. 대본이
+잘못됐으면 `2`입니다.
+
+## 브라우저 데모 — `docs/index.html`
+
+저장소의 [`docs/index.html`](docs/index.html)은 `kr-shorts lint --no-files`와 같은 대본 점검을
+브라우저 안에서 실행하는 **단일 HTML 오프라인 데모**입니다. 파일을 열기만 하면 설치·로그인·
+인터넷 없이 동작하고 외부로 요청을 보내지 않습니다.
+
+- 예시 버튼 4종(정상 대본 · 문제 대본 · 4:5 피드 · 구조 오류) 또는 `script.json` 붙여넣기
+- 사전 점검: `unknown-key`(오타 키 + `did you mean` 제안) · `duplicate-id` ·
+  `unsupported-chars` · `clamped-duration` · `caption-overflow`
+- 장면별 9:16/4:5 프레임에 자막·배지·상단/하단 UI·프로필 그리드 3:4 안전 영역 미리보기,
+  자막 위치(장면별/위/가운데/아래) 전환, 렌더 폭 기준 줄 수 표시
+- 줄바꿈(`wrap_korean_lines`)·이모지 필터·오타 키 제안을 Python 코드와 같은 규칙·같은 글자
+  폭으로 옮겨, 예시의 점검 결과가 `lint_script(check_files=False)`와
+  `collect_report(check_files=False)`에 일치합니다(`tests/test_docs.py`가 확인)
+
+브라우저 데모는 파일 존재 확인(`missing-image` 등)과 ffmpeg 기반 내레이션 길이 측정을 하지
+않습니다. 전체 점검은 `kr-shorts lint`·`kr-shorts report`로 하세요.
 
 ## 렌더 전 미리보기 — `kr-shorts preview`
 
@@ -258,7 +343,8 @@ preview: output/previews/산책_코스_02.png  (scene 2 (02), 1080x1920)
 | `-q, --quiet` | 저장한 경로만 출력 |
 
 `-o`에 이미지 확장자가 붙으면 장면 하나만 저장하고(`--scene` 필요), 폴더·확장자 없음이면
-`<제목>_<장면 id>.png`로 저장합니다. `"subtitle": false` 장면은 미리보기에서도 자막이 빠지고,
+`<제목>_<장면 id>.png`로 저장합니다. 장면 `id`가 겹치면 나중 장면 파일명에 `_<장면 번호>`를
+붙여 앞 장면을 덮어쓰지 않습니다. `"subtitle": false` 장면은 미리보기에서도 자막이 빠지고,
 자막 위치는 `--subtitle-position` → 장면 `subtitle_position` → 최상위 `subtitle_position` →
 `bottom` 순서로 정합니다.
 종료 코드는 `0` 성공 · `2` 대본/인자 오류(없는 이미지 포함) · `4` 이미지를 읽거나 쓰지 못함.
@@ -451,7 +537,7 @@ print(result.output, result.duration, result.width, result.height)
 ## 테스트
 
 ```bash
-pytest            # 325 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
+pytest            # 373 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
 ```
 
 - 저장소 루트의 `conftest.py`가 `src/`를 `sys.path` 앞에 두어, editable 설치가 없거나 다른 복사본이 설치돼 있어도 이 체크아웃의 코드로 테스트가 돕니다
@@ -459,6 +545,8 @@ pytest            # 325 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg
   같은 장면으로 뽑은 자막 파일의 마지막 큐가 영상 길이와 맞는지도 확인합니다
 - `build --captions`는 자막의 마지막 큐 끝 시간이 렌더된 mp4 길이와 같은지까지 검사합니다
 - `lint`는 ffmpeg 없이 도는 테스트로, 사라지는 문자·중복 `id`·짧은 `duration`·넘치는 자막·없는 파일·잘리는 내레이션·오타 키·읽지 못하는 내레이션을 각각 확인합니다
+- `report`는 장면 프레임·안전 영역·두 가지 자막 줄 수·이슈 분리·HTML 이스케이프·외부 요청 0건·CLI 출력과 종료 코드를 확인합니다
+- `docs/index.html`은 단일 파일·외부 요청 0건·개인정보 0건, 그리고 안에 넣은 상수와 예시 결과가 Python `lint`·`report`와 같은지 확인합니다(`tests/test_docs.py`)
 - `preview`는 Pillow만으로 크롭·EXIF 회전·자막/배지 합성·`overlay` 합성·긴 배지 자동 맞춤·`--subtitle-position` 덮어쓰기·CLI 저장 경로까지 확인합니다
 - `edge-tts` 호출은 테스트에서 일어나지 않습니다 (네트워크 불필요)
 - CI 워크플로 파일은 저장소에 포함하지 않습니다. 커밋 전에 로컬에서 `pytest`를 돌려 주세요
@@ -467,17 +555,21 @@ pytest            # 325 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg
 
 ```text
 kr-shorts-kit/
+├── docs/
+│   ├── index.html    # 오프라인 단일 HTML 데모 (lint 점검 + 자막 안전 영역 미리보기)
+│   └── preview.png   # 데모 미리보기 (1200×800)
 ├── src/kr_shorts_kit/
 │   ├── subtitle.py   # 이모지 필터, 어절 줄바꿈, 오버레이 PNG (배지 자동 맞춤)
 │   ├── tts.py        # edge-tts 래퍼 + 무음 트리밍
 │   ├── render.py     # 클립 렌더, concat, BGM 믹싱
 │   ├── captions.py   # 영상 타임라인 기준 SRT/VTT 내보내기
 │   ├── lint.py       # script.json 사전 점검 (kr-shorts lint)
+│   ├── report.py     # 단일 HTML 점검 리포트 (kr-shorts report)
 │   ├── preview.py    # 장면 정지 화면 미리보기 (kr-shorts preview)
 │   ├── script.py     # script.json 로딩/검증
 │   └── cli.py        # kr-shorts 명령 (`python -m kr_shorts_kit` 진입점 포함)
 ├── examples/         # sample_script.json + 이미지 넣는 곳
-└── tests/            # 325 pytest 케이스
+└── tests/            # 373 pytest 케이스 (test_report.py, test_docs.py 포함)
 ```
 
 ## 기여
@@ -535,7 +627,15 @@ placement first (`--scene N`, `--ratio`, `--json`). Subtitles can sit `top`,
 `center` or `bottom` via `subtitle_position` (script or scene), and
 `--subtitle-position` on `build`/`preview` overrides every scene. `rate` and
 `voice` are validated against edge-tts formats before rendering.
-Tests run offline: `pytest` (325 cases).
+`kr-shorts report script.json` writes one self-contained HTML preflight report
+(no external requests): a 9:16/4:5 frame per scene with the caption wrapped at
+the overlay's real line width (about 12.8 Hangul characters on 9:16), badge,
+top/bottom UI strips and the 3:4 profile-grid safe area, plus the lint issues,
+Before → After text and two line counts (lint width vs render width).
+`docs/index.html` is an offline single-file browser demo of the same lint
+checks (paste a script or pick an example, switch subtitle position, see the
+safe zones) whose rules and constants match the Python code.
+Tests run offline: `pytest` (373 cases).
 Requires Python 3.10+ and a Korean font on the system
 (`apt-get install fonts-nanum`); ffmpeg ships with `imageio-ffmpeg`.
 

@@ -5,10 +5,11 @@
     kr-shorts build script.json --captions out.srt # video + exact-sync captions
     kr-shorts subtitles script.json -o out.srt     # SRT/VTT captions for upload
     kr-shorts lint script.json                     # check the script before rendering
+    kr-shorts report script.json                   # single-file HTML preflight report
     kr-shorts preview script.json --scene 1        # still frame with the subtitle
     kr-shorts check-font                           # is a Hangul font installed?
 
-Exit codes: ``0`` success, ``1`` lint found problems, ``2`` bad
+Exit codes: ``0`` success, ``1`` lint/report found problems, ``2`` bad
 script/arguments, ``3`` narration (TTS) failure, ``4`` render failure.
 """
 
@@ -47,6 +48,7 @@ from .render import (
     ffmpeg_bin,
     scene_duration,
 )
+from .report import DEFAULT_REPORT_PATH, collect_report, write_report_html
 from .script import (
     RATE_PATTERN,
     VOICE_PATTERN,
@@ -204,6 +206,42 @@ def build_parser() -> argparse.ArgumentParser:
     )
     lint.add_argument("--strict", action="store_true", help="exit 1 on warnings too (for CI)")
     lint.add_argument("--json", action="store_true", help="print the report as JSON")
+
+    rep = sub.add_parser(
+        "report",
+        help="write a single-file HTML preflight report (frames, safe zones, issues)",
+    )
+    rep.add_argument("script", type=Path, help="path to script.json")
+    rep.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help=f"output .html file or folder (default: {DEFAULT_REPORT_PATH})",
+    )
+    rep.add_argument("--title", help="override the report heading (default: script title)")
+    rep.add_argument(
+        "--audio-dir",
+        type=Path,
+        help="measure narration <id>.mp3/.wav/.m4a in this folder for the timeline",
+    )
+    rep.add_argument(
+        "--caption-width",
+        type=float,
+        metavar="N",
+        help="Hangul characters per caption line for the lint rule "
+        f"(default: {DEFAULT_CAPTION_WIDTH})",
+    )
+    rep.add_argument(
+        "--max-caption-lines",
+        type=int,
+        metavar="N",
+        help=f"wrapped lines allowed before a subtitle is too long (default: {DEFAULT_MAX_CAPTION_LINES})",
+    )
+    rep.add_argument(
+        "--no-files", action="store_true", help="skip the image/overlay/bgm existence checks"
+    )
+    rep.add_argument("--strict", action="store_true", help="exit 1 on warnings too (for CI)")
+    rep.add_argument("--json", action="store_true", help="print the report summary as JSON")
 
     preview = sub.add_parser(
         "preview",
@@ -459,73 +497,76 @@ def _cmd_build(args: argparse.Namespace) -> int:
     work_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        scenes = _render_scenes(
-            script,
-            audio_dir=args.audio_dir,
-            work_dir=work_dir,
-            subtitles=not args.no_subtitles,
-            trim=not args.no_trim,
-            font=args.font,
-            voice=voice,
-            rate=rate,
-            progress=not args.quiet,
-        )
-    except ScriptError as exc:
-        # A missing --audio-dir narration file is an input problem, not a
-        # TTS failure: report it with the other bad-script errors (exit 2).
-        _eprint(f"[error] {exc}")
-        return 2
-    except TTSError as exc:
-        _eprint(f"[error] {exc}")
-        return 3
-    except Exception as exc:  # noqa: BLE001 - surfaced as a render failure
-        _eprint(f"[error] {type(exc).__name__}: {exc}")
-        return 4
+        try:
+            scenes = _render_scenes(
+                script,
+                audio_dir=args.audio_dir,
+                work_dir=work_dir,
+                subtitles=not args.no_subtitles,
+                trim=not args.no_trim,
+                font=args.font,
+                voice=voice,
+                rate=rate,
+                progress=not args.quiet,
+            )
+        except ScriptError as exc:
+            # A missing --audio-dir narration file is an input problem, not a
+            # TTS failure: report it with the other bad-script errors (exit 2).
+            _eprint(f"[error] {exc}")
+            return 2
+        except TTSError as exc:
+            _eprint(f"[error] {exc}")
+            return 3
+        except Exception as exc:  # noqa: BLE001 - surfaced as a render failure
+            _eprint(f"[error] {type(exc).__name__}: {exc}")
+            return 4
 
-    def progress(stage: str, index: int, total: int) -> None:
-        if not args.quiet:
-            _eprint(f"[{stage}] {index}/{total}")
+        def progress(stage: str, index: int, total: int) -> None:
+            if not args.quiet:
+                _eprint(f"[{stage}] {index}/{total}")
 
-    try:
-        result = build_video(
-            scenes,
-            output,
-            ratio=script.ratio,
-            fps=fps,
-            fade=fade,
-            tail_pad=script.tail_pad,
-            bgm=script.bgm,
-            bgm_volume=bgm_volume,
-            keep_temp=args.keep_temp,
-            progress=progress,
-        )
-    except Exception as exc:  # noqa: BLE001 - ffmpeg failure
-        _eprint(f"[error] {type(exc).__name__}: {exc}")
-        return 4
+        try:
+            result = build_video(
+                scenes,
+                output,
+                ratio=script.ratio,
+                fps=fps,
+                fade=fade,
+                tail_pad=script.tail_pad,
+                bgm=script.bgm,
+                bgm_volume=bgm_volume,
+                keep_temp=args.keep_temp,
+                progress=progress,
+            )
+        except Exception as exc:  # noqa: BLE001 - ffmpeg failure
+            _eprint(f"[error] {type(exc).__name__}: {exc}")
+            return 4
+
+        if args.quiet:
+            print(result.output)
+        else:
+            print(
+                f"done: {result.output}  ({result.width}x{result.height}, "
+                f"{result.duration:.1f}s, {result.scene_count} scenes)"
+            )
+
+        if caption_path is not None:
+            cues = build_cues(_caption_scenes(script, scenes), tail_pad=script.tail_pad)
+            try:
+                written = write_captions(cues, caption_path, format=caption_format)
+            except (OSError, ValueError) as exc:
+                _eprint(f"[error] could not write captions: {exc}")
+                _eprint(f"[hint] the video was written: {result.output}")
+                return 4
+            if not args.quiet:
+                total = cues[-1].end if cues else 0.0
+                print(f"captions: {written}  ({len(cues)} cues, {total:.1f}s, {caption_format})")
+        return 0
     finally:
+        # Also clean up when _render_scenes fails (missing --audio-dir file,
+        # TTS error): the temporary folder used to leak on those exits.
         if args.keep_audio is None:
             shutil.rmtree(work_dir, ignore_errors=True)
-
-    if args.quiet:
-        print(result.output)
-    else:
-        print(
-            f"done: {result.output}  ({result.width}x{result.height}, "
-            f"{result.duration:.1f}s, {result.scene_count} scenes)"
-        )
-
-    if caption_path is not None:
-        cues = build_cues(_caption_scenes(script, scenes), tail_pad=script.tail_pad)
-        try:
-            written = write_captions(cues, caption_path, format=caption_format)
-        except (OSError, ValueError) as exc:
-            _eprint(f"[error] could not write captions: {exc}")
-            _eprint(f"[hint] the video was written: {result.output}")
-            return 4
-        if not args.quiet:
-            total = cues[-1].end if cues else 0.0
-            print(f"captions: {written}  ({len(cues)} cues, {total:.1f}s, {caption_format})")
-    return 0
 
 
 def _cmd_subtitles(args: argparse.Namespace) -> int:
@@ -699,10 +740,17 @@ def _cmd_preview(args: argparse.Namespace) -> int:
             )
             return 2
         folder = output if output is not None else Path("output") / "previews"
+        used_targets: set[Path] = set()
         for index in indexes:
             scene = script.scenes[index - 1]
             name = _safe_component(scene.id, f"{index:02d}")
-            targets.append((index, folder / f"{script.slug}_{name}.png"))
+            target = folder / f"{script.slug}_{name}.png"
+            if target in used_targets:
+                # Duplicate scene ids (lint's duplicate-id) used to write the
+                # same file twice and silently overwrite the earlier scene.
+                target = folder / f"{script.slug}_{name}_{index}.png"
+            used_targets.add(target)
+            targets.append((index, target))
 
     width, height = RATIO_SIZES[ratio]
     position_override = args.subtitle_position
@@ -752,6 +800,75 @@ def _cmd_preview(args: argparse.Namespace) -> int:
             print(
                 f"preview: {item['path']}  (scene {item['scene']} ({item['id']}), {width}x{height})"
             )
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    caption_width = (
+        args.caption_width if args.caption_width is not None else DEFAULT_CAPTION_WIDTH
+    )
+    max_caption_lines = (
+        args.max_caption_lines
+        if args.max_caption_lines is not None
+        else DEFAULT_MAX_CAPTION_LINES
+    )
+    try:
+        data = collect_report(
+            args.script,
+            check_files=not args.no_files,
+            audio_dir=args.audio_dir,
+            caption_width=caption_width,
+            max_caption_lines=max_caption_lines,
+        )
+    except ScriptError as exc:
+        _eprint(f"[error] {exc}")
+        return 2
+    except ValueError as exc:  # bad --caption-width / --max-caption-lines
+        _eprint(f"[error] {exc}")
+        return 2
+
+    output = args.output
+    if output is None:
+        output = Path(DEFAULT_REPORT_PATH)
+    elif output.is_dir():
+        output = output / "report.html"
+    elif output.suffix.lower() not in (".html", ".htm"):
+        output = output.with_suffix(".html")
+
+    try:
+        written = write_report_html(data, output, title=args.title)
+    except OSError as exc:
+        _eprint(f"[error] could not write report: {exc}")
+        return 4
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "path": str(written),
+                    "ok": data["ok"],
+                    "errors": data["errors"],
+                    "warnings": data["warnings"],
+                    "overlay_overflows": data["overlay_overflows"],
+                    "scene_count": data["scene_count"],
+                    "cue_count": data["cue_count"],
+                    "estimated_duration": data["estimated_duration"],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        print(
+            f"report: {written}  ({data['scene_count']} scenes, "
+            f"{data['errors']} error(s), {data['warnings']} warning(s), "
+            f"{data['overlay_overflows']} overflow(s))"
+        )
+
+    if data["errors"]:
+        return 1
+    if args.strict and data["warnings"]:
+        return 1
     return 0
 
 
@@ -810,6 +927,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _cmd_subtitles(args)
     if args.command == "lint":
         return _cmd_lint(args)
+    if args.command == "report":
+        return _cmd_report(args)
     if args.command == "preview":
         return _cmd_preview(args)
     if args.command == "check-font":

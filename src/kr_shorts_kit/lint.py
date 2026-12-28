@@ -371,25 +371,28 @@ def lint_script(
                 )
             )
 
-        if (
-            audio_length is not None
-            and scene.duration is not None
-            and audio_length > scene.duration + truncation_tolerance
-        ):
-            # pad_audio() trims narration to the scene duration, so an explicit
-            # duration shorter than the voice cuts the sentence off mid-word.
-            cut = audio_length - scene.duration
-            issues.append(
-                Issue(
-                    "warning",
-                    "narration-truncated",
-                    f"narration is {audio_length:.2f}s but duration is {scene.duration:g}s; "
-                    f"the last {cut:.2f}s of speech is cut off (set duration to at least "
-                    f"{audio_length:.2f}s or shorten the narration)",
-                    scene=index,
-                    scene_id=scene.id,
+        if audio_length is not None and scene.duration is not None:
+            # The renderer clamps a duration below MIN_SCENE_DURATION up to the
+            # minimum, so narration that fits the clamped clip is not cut. A
+            # duration of 0.3s used to warn "0.2s cut off" for a 0.5s voice
+            # even though the clip renders at 0.6s.
+            effective_duration = max(MIN_SCENE_DURATION, scene.duration)
+            if audio_length > effective_duration + truncation_tolerance:
+                # pad_audio() trims narration to the scene duration, so an
+                # explicit duration shorter than the voice cuts the sentence
+                # off mid-word.
+                cut = audio_length - effective_duration
+                issues.append(
+                    Issue(
+                        "warning",
+                        "narration-truncated",
+                        f"narration is {audio_length:.2f}s but duration is {scene.duration:g}s; "
+                        f"the last {cut:.2f}s of speech is cut off (set duration to at least "
+                        f"{audio_length:.2f}s or shorten the narration)",
+                        scene=index,
+                        scene_id=scene.id,
+                    )
                 )
-            )
 
         if scene.subtitle and scene.text:
             lines = len(wrap_korean_lines(scene.text, caption_width).split("\n"))

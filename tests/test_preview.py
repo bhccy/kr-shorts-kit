@@ -391,6 +391,25 @@ class TestPreviewCli:
         assert (folder / "미리보기_테스트_intro1.png").exists()
         capsys.readouterr()
 
+    def test_duplicate_scene_ids_get_distinct_files(self, tmp_path, make_image, capsys):
+        # Two scenes with the same id used to write the same PNG twice and
+        # silently overwrite the first preview.
+        write_images(tmp_path, make_image, 2)
+        scenes = [
+            {"id": "01", "text": "첫 번째 장면", "image": "images/01.jpg"},
+            {"id": "01", "text": "두 번째 장면", "image": "images/02.jpg"},
+        ]
+        script = write_script(tmp_path, scenes=scenes)
+        folder = tmp_path / "shots"
+        code = main(["preview", str(script), "-o", str(folder), "--json"])
+        assert code == 0
+        report = json.loads(capsys.readouterr().out)
+        paths = [item["path"] for item in report["previews"]]
+        assert len(set(paths)) == 2
+        assert (folder / "미리보기_테스트_01.png").exists()
+        assert (folder / "미리보기_테스트_01_2.png").exists()
+        assert differs(*[Image.open(path).convert("RGB") for path in paths])
+
     def test_help_lists_preview(self, capsys):
         with pytest.raises(SystemExit) as excinfo:
             main(["preview", "--help"])

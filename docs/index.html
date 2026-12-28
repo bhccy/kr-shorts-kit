@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kr-shorts-kit — 쇼츠 대본 사전 점검 데모</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0b1220;
+  --panel: #121b2e;
+  --panel-2: #18233a;
+  --line: #27344f;
+  --text: #e8eef9;
+  --muted: #9fb0cc;
+  --accent: #6ea8ff;
+  --ok: #38d39f;
+  --warn: #ffc857;
+  --err: #ff6b6b;
+  --badge: #ffc700;
+  --badge-text: #181818;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", "Nanum Gothic", sans-serif;
+  line-height: 1.5;
+}
+.page { max-width: 1280px; margin: 0 auto; padding: 26px 20px 56px; }
+.topbar { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; justify-content: space-between; border: 1px solid var(--line); background: linear-gradient(180deg, #162238, #121b2e); border-radius: 18px; padding: 20px 24px; }
+.kicker { font-size: 12px; letter-spacing: .08em; color: var(--accent); font-weight: 700; text-transform: uppercase; }
+.topbar h1 { margin: 4px 0 6px; font-size: 24px; line-height: 1.3; }
+.topbar .lead { margin: 0; color: var(--muted); font-size: 14px; max-width: 760px; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { display: inline-block; border: 1px solid var(--line); background: var(--panel-2); border-radius: 999px; padding: 3px 11px; font-size: 12px; color: var(--muted); }
+.layout { display: grid; grid-template-columns: minmax(320px, 430px) minmax(0, 1fr); gap: 18px; margin-top: 18px; align-items: start; }
+.panel { border: 1px solid var(--line); background: var(--panel); border-radius: 18px; padding: 18px; }
+.panel h2 { margin: 0 0 10px; font-size: 15px; color: var(--muted); }
+.cases { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+button { font: inherit; cursor: pointer; }
+.cases button, .seg { border: 1px solid var(--line); background: var(--panel-2); color: var(--text); border-radius: 9px; padding: 5px 11px; font-size: 13px; }
+.cases button.on, .seg.on { border-color: var(--accent); background: rgba(110, 168, 255, .18); color: #fff; font-weight: 700; }
+label.field { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+textarea#script-input {
+  width: 100%; min-height: 320px; resize: vertical; border: 1px solid var(--line); border-radius: 12px;
+  background: #0d1526; color: #dbe6fa; padding: 12px 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.5;
+}
+textarea#script-input:focus { outline: 2px solid rgba(110, 168, 255, .5); border-color: var(--accent); }
+.options { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 12px 0; font-size: 13px; color: var(--muted); }
+.options input[type="number"] { width: 58px; border: 1px solid var(--line); border-radius: 8px; background: #0d1526; color: var(--text); padding: 4px 6px; font: inherit; }
+.options .sep { width: 1px; height: 20px; background: var(--line); }
+.primary { width: 100%; border: 0; border-radius: 12px; background: var(--accent); color: #071020; font-weight: 800; padding: 10px 14px; font-size: 15px; }
+.primary:hover { filter: brightness(1.08); }
+.hint { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+.hint code { color: #cfe0ff; }
+.status { border-radius: 14px; padding: 12px 16px; font-weight: 800; font-size: 15px; border: 1px solid var(--line); background: var(--panel-2); }
+.status.ok { border-color: rgba(56, 211, 159, .5); background: rgba(56, 211, 159, .12); color: var(--ok); }
+.status.warn { border-color: rgba(255, 200, 87, .5); background: rgba(255, 200, 87, .12); color: var(--warn); }
+.status.err { border-color: rgba(255, 107, 107, .5); background: rgba(255, 107, 107, .12); color: var(--err); }
+.status .sub { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-top: 2px; }
+.stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px; margin: 12px 0; }
+.stat { border: 1px solid var(--line); background: var(--panel-2); border-radius: 12px; padding: 9px 12px; }
+.stat .label { font-size: 11px; color: var(--muted); }
+.stat .value { font-size: 20px; font-weight: 800; }
+.stat .value.err { color: var(--err); }
+.stat .value.warn { color: var(--warn); }
+.stat .value.ok { color: var(--ok); }
+.issue-card { border: 1px solid var(--line); background: var(--panel-2); border-radius: 12px; padding: 10px 14px; margin: 10px 0; }
+.issue-list { list-style: none; margin: 0; padding: 0; }
+.issue { display: flex; gap: 8px; padding: 3px 0; font-size: 13px; align-items: baseline; flex-wrap: wrap; }
+.issue .tag { flex: none; font-size: 10.5px; font-weight: 800; border-radius: 6px; padding: 1px 7px; }
+.issue.error .tag { background: rgba(255, 107, 107, .18); color: var(--err); border: 1px solid rgba(255, 107, 107, .45); }
+.issue.warning .tag { background: rgba(255, 200, 87, .16); color: var(--warn); border: 1px solid rgba(255, 200, 87, .45); }
+.issue .code { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+.scenes { display: grid; gap: 14px; margin-top: 12px; }
+.scene { border: 1px solid var(--line); background: var(--panel-2); border-radius: 15px; padding: 14px; }
+.scene-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.scene-head h3 { margin: 0; font-size: 15px; }
+.sid { color: var(--accent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.scene-body { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: start; }
+.stage { position: relative; width: 100%; border-radius: 12px; overflow: hidden; background: #1c2a44; border: 1px solid var(--line); container-type: inline-size; aspect-ratio: 9 / 16; }
+.stage[data-ratio="4:5"] { aspect-ratio: 4 / 5; }
+.stage[data-ratio="9:16"] { --fs: 6.6667cqw; --pad: 7.4074cqw; }
+.stage[data-ratio="4:5"] { --fs: 5.9259cqw; --pad: 5.9259cqw; }
+.guides { position: absolute; inset: 0; pointer-events: none; }
+.hide-guides .guides { display: none; }
+.g-zone { position: absolute; left: 0; right: 0; background: rgba(255, 107, 107, .14); border: 0 dashed rgba(255, 107, 107, .65); font-size: 8px; color: rgba(255, 180, 180, .9); padding: 2px 5px; }
+.g-zone.top { top: 0; border-bottom-width: 1px; }
+.g-zone.bottom { bottom: 0; border-top-width: 1px; }
+.g-grid { position: absolute; border: 1px dashed rgba(110, 168, 255, .8); background: rgba(110, 168, 255, .07); font-size: 8px; color: rgba(190, 220, 255, .9); padding: 2px 5px; }
+.ui { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: var(--pad); }
+.stage[data-pos="top"] .ui { justify-content: flex-start; }
+.stage[data-pos="center"] .ui { justify-content: center; }
+.stage[data-pos="bottom"] .ui { justify-content: flex-end; }
+.frame-badge { font-size: calc(var(--fs) * 0.52); font-weight: 800; background: var(--badge); color: var(--badge-text); border-radius: 999px; padding: .22em .78em; margin-bottom: .6em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.caption { font-size: var(--fs); font-weight: 800; color: #fff; text-align: center; line-height: 1.3; text-shadow: 0 0 .18em #000, 0 0 .05em #000, .04em .04em 0 rgba(0,0,0,.9); }
+.caption .line { display: block; }
+.stage-tag { position: absolute; top: 6px; left: 6px; font-size: 10px; font-weight: 700; background: rgba(0, 0, 0, .5); color: #fff; border-radius: 6px; padding: 1px 7px; }
+.stage-note { position: absolute; bottom: 6px; left: 6px; right: 6px; text-align: center; font-size: 10px; background: rgba(0, 0, 0, .62); color: #e8eef9; border-radius: 6px; padding: 4px 6px; }
+.kv { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 3px 10px; font-size: 12.5px; margin: 0 0 10px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; word-break: break-all; }
+.ba { display: grid; gap: 6px; margin-bottom: 10px; }
+.ba-box { border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: #101a2e; font-size: 13px; }
+.ba-box .ba-label { font-size: 10.5px; color: var(--muted); display: block; margin-bottom: 2px; }
+.ba-box.after { border-color: rgba(56, 211, 159, .4); }
+mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; padding: 0 2px; }
+.line-list { margin: 0; padding: 0; list-style: none; }
+.line-list li { display: inline-block; border: 1px solid var(--line); border-radius: 7px; padding: 1px 7px; margin: 2px 4px 2px 0; font-size: 11.5px; color: var(--muted); }
+.line-list li.over { border-color: rgba(255, 200, 87, .6); color: var(--warn); }
+.muted { color: var(--muted); }
+.foot { margin-top: 22px; font-size: 12px; color: var(--muted); }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+  .scene-body { grid-template-columns: 1fr; }
+  .stage { max-width: 240px; margin: 0 auto; }
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+</style>
+</head>
+<body>
+<div class="page" id="demo">
+  <header class="topbar">
+    <div>
+      <div class="kicker">kr-shorts-kit · 오프라인 데모</div>
+      <h1>쇼츠 대본 사전 점검 — lint + 자막 안전 영역 미리보기</h1>
+      <p class="lead">대본 JSON을 붙여 넣거나 예시를 고르면 브라우저 안에서 바로 점검합니다. 이 파일 하나만 있으면 설치·로그인·인터넷 없이 동작하고 외부로 요청을 보내지 않습니다.</p>
+    </div>
+    <div class="chips">
+      <span class="chip">단일 HTML 파일</span>
+      <span class="chip">외부 요청 0건</span>
+      <span class="chip">kr-shorts-kit 0.7.0</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <section class="panel" aria-label="대본 입력">
+      <h2>1. 대본 불러오기</h2>
+      <div class="cases" id="case-buttons">
+        <button type="button" data-case="clean">정상 대본</button>
+        <button type="button" data-case="problems">문제 대본</button>
+        <button type="button" data-case="feed45">4:5 피드</button>
+        <button type="button" data-case="broken">구조 오류</button>
+      </div>
+      <label class="field" for="script-input">script.json</label>
+      <textarea id="script-input" spellcheck="false" aria-label="script.json 내용"></textarea>
+      <div class="options">
+        <label>자막 폭 <input id="caption-width" type="number" value="20" min="1" max="80" step="1"> 자</label>
+        <label>최대 줄 <input id="max-lines" type="number" value="2" min="1" max="10" step="1"></label>
+        <span class="sep"></span>
+        <span>자막 위치</span>
+        <button type="button" class="seg on" data-pos="scene">장면별</button>
+        <button type="button" class="seg" data-pos="top">위</button>
+        <button type="button" class="seg" data-pos="center">가운데</button>
+        <button type="button" class="seg" data-pos="bottom">아래</button>
+        <button type="button" class="seg on" id="toggle-guides" aria-pressed="true">안전 영역</button>
+      </div>
+      <button type="button" class="primary" id="run-btn">점검하기 (Ctrl+Enter)</button>
+      <p class="hint">이 데모는 파일 존재 확인과 내레이션 길이 측정(ffmpeg)을 하지 않습니다 — <code>kr-shorts lint --no-files</code>와 같은 대본 점검입니다. 전체 점검과 점검 리포트는 <code>kr-shorts lint</code>·<code>kr-shorts report</code>가 합니다.</p>
+    </section>
+
+    <section class="panel" aria-label="점검 결과">
+      <h2>2. 점검 결과</h2>
+      <div id="status" class="status">불러오는 중…</div>
+      <div id="stats" class="stats"></div>
+      <div id="issues"></div>
+      <div id="scenes" class="scenes"></div>
+    </section>
+  </div>
+
+  <p class="foot">kr-shorts-kit 0.7.0 오프라인 데모 · 규칙은 <span class="sid">src/kr_shorts_kit/lint.py</span>·<span class="sid">subtitle.py</span>·<span class="sid">report.py</span>와 같은 값을 씁니다(자막 줄바꿈·이모지 필터·오타 키 제안까지 동일).</p>
+</div>
+
+<script id="ksk-data" type="application/json">{"constants":{"version":"0.7.0","ratioSizes":{"9:16":[1080,1920],"4:5":[1080,1350]},"subtitlePositions":["top","center","bottom"],"topLevelKeys":["title","ratio","voice","rate","bgm","bgm_volume","fps","fade","tail_pad","subtitle_position","scenes"],"sceneKeys":["id","text","image","duration","badge","subtitle","subtitle_position","narration","overlay"],"defaults":{"ratio":"9:16","voice":"ko-KR-SunHiNeural","rate":"-7%","bgmVolume":0.13,"fps":30,"fade":0.4,"tailPad":0.35,"subtitlePosition":"bottom"},"ratePattern":"^[+-]\\d+%$","voicePattern":"^(?:[a-z]{2,}-[A-Z]{2,}-.+Neural|Microsoft Server Speech Text to Speech Voice \\(.+,.+\\))$","allowedSymbols":"«°±·»×÷–—‘’“”•…′″※₩←↑→↓▶◀○●★☆〈〉《》","minSceneDuration":0.6,"defaultSceneDuration":3.0,"defaultCaptionWidth":20,"defaultMaxCaptionLines":2,"overlay":{"9:16":{"ratio":"9:16","width":1080,"height":1920,"font_size":72,"margin":80,"wrap_width":12.777778},"4:5":{"ratio":"4:5","width":1080,"height":1350,"font_size":64,"margin":64,"wrap_width":14.875}},"guides":{"9:16":{"top":0.1,"bottom":0.25,"grid":{"left":0.0,"top":0.125,"width":1.0,"height":0.75}},"4:5":{"top":0.06,"bottom":0.12,"grid":{"left":0.03125,"top":0.0,"width":0.9375,"height":1.0}}},"gridRatio":[3,4],"badgeFontRatio":0.52,"badgeMinFontRatio":0.3},"cases":[{"id":"clean","label":"정상 대본","script":{"title":"주말 산책 코스 3곳","ratio":"9:16","voice":"ko-KR-SunHiNeural","rate":"-7%","scenes":[{"id":"01","text":"주말에 걸을 만한 산책 코스, 세 곳을 골랐습니다.","badge":"주말 산책","image":"images/01.jpg","duration":3.4},{"id":"02","text":"첫 번째는 물길을 따라 이어지는 완만한 길입니다.","badge":"1. 물길 코스","image":"images/02.jpg","duration":3.8},{"id":"03","text":"저장해 두고 주말에 하나씩 걸어 보세요.","badge":"저장 필수","image":"images/03.jpg","duration":2.8}]},"expect":{"ok":true,"errors":0,"warnings":0,"sceneCount":3,"cueCount":3,"estimatedDuration":10.0,"overlayOverflows":0,"overlayLineCounts":[2,2,2],"captionLineCounts":[2,2,1],"positions":["bottom","bottom","bottom"],"issues":[]}},{"id":"problems","label":"문제 대본","script":{"title":"12월 혜택 정리","titel":"오타 낸 제목 키","ratio":"9:16","scenes":[{"id":"01","text":"오늘의 혜택 🔥 딱 3가지!","durtion":3.0,"image":"images/01.jpg","duration":0.3},{"id":"01","text":"두 번째 장면인데 아이디가 겹칩니다.","image":"images/02.jpg"},{"id":"03","text":"주말에 걸을 만한 우리 동네 산책 코스 세 곳을 골라 봤습니다. 첫 번째는 물길을 따라 이어지는 완만한 길이고, 두 번째는 나무 그늘이 많은 숲길입니다.","image":"images/03.jpg","duration":4.0}]},"expect":{"ok":false,"errors":1,"warnings":5,"sceneCount":3,"cueCount":3,"estimatedDuration":7.6,"overlayOverflows":1,"overlayLineCounts":[1,2,6],"captionLineCounts":[1,1,4],"positions":["bottom","bottom","bottom"],"issues":[{"level":"warning","code":"unknown-key","message":"unknown top-level key 'titel' (did you mean 'title'?); it is ignored","scene":null,"scene_id":""},{"level":"warning","code":"unknown-key","message":"unknown key 'durtion' (did you mean 'duration'?); it is ignored","scene":1,"scene_id":"01"},{"level":"warning","code":"unsupported-chars","message":"text loses 1 character a Korean font may not draw (🔥); the subtitle will read \"오늘의 혜택 딱 3가지!\"","scene":1,"scene_id":"01"},{"level":"warning","code":"clamped-duration","message":"duration 0.3s is below the 0.6s minimum; it will render as 0.6s","scene":1,"scene_id":"01"},{"level":"error","code":"duplicate-id","message":"id '01' is already used by scene 1; a scene id names its narration file, so --audio-dir would give both scenes the same voice","scene":2,"scene_id":"01"},{"level":"warning","code":"caption-overflow","message":"subtitle wraps to 4 lines at 20 characters (limit 2) and will cover the image; split the scene or shorten the text","scene":3,"scene_id":"03"}]}},{"id":"feed45","label":"4:5 피드","script":{"title":"4:5 피드 대본","ratio":"4:5","subtitle_position":"top","scenes":[{"id":"01","text":"가을에 가기 좋은 수목원 세 곳을 정리했습니다.","badge":"가을 나들이","image":"images/01.jpg","duration":3.2,"subtitle_position":"center"},{"id":"02","text":"주차장이 넓고 산책로가 평탄해서 아이와 걷기 좋습니다.","image":"images/02.jpg","duration":3.6}]},"expect":{"ok":true,"errors":0,"warnings":0,"sceneCount":2,"cueCount":2,"estimatedDuration":6.8,"overlayOverflows":0,"overlayLineCounts":[2,2],"captionLineCounts":[2,2],"positions":["center","top"],"issues":[]}},{"id":"broken","label":"구조 오류","script":{"title":"잘못된 대본","scenes":[{"id":"01","text":"자막을 숨기려고 했는데 문자열을 넣었습니다.","image":"images/01.jpg","subtitle":"false"}]},"expect":{"fatalContains":"scene 1 'subtitle' must be true or false (JSON boolean), not 'false'"}}]}</script>
+<script>
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.KSK = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  var dataHost = typeof globalThis !== "undefined" ? globalThis : {};
+  var DATA = null;
+  if (typeof document !== "undefined") {
+    var el = document.getElementById("ksk-data");
+    if (el) DATA = JSON.parse(el.textContent);
+  }
+  if (!DATA && dataHost.KSK_DATA) DATA = dataHost.KSK_DATA;
+  if (!DATA) DATA = { constants: {}, cases: [] };
+  var CONST = DATA.constants;
+
+  var HANGUL_RANGES = [[0x1100, 0x11FF], [0x3130, 0x318F], [0xAC00, 0xD7A3], [0xA960, 0xA97F], [0xD7B0, 0xD7FF]];
+  var WS_CLASS = " \\t\\u00a0\\u2000-\\u200b\\u202f\\u205f\\u3000";
+  var WS_GLOBAL = new RegExp("[" + WS_CLASS + "]+", "g");
+  var CORE_CHARS = " .,!?~…·:;\"'”’)]}>";
+  var ALLOWED_SYMBOLS = CONST.allowedSymbols || "";
+  var LATIN_LETTER = /\p{L}/u;
+  var RATE_RE = new RegExp(CONST.ratePattern || "^[+-]\\d+%$");
+  var VOICE_RE = new RegExp(CONST.voicePattern || "^(?:[a-z]{2,}-[A-Z]{2,}-.+Neural|Microsoft Server Speech Text to Speech Voice \\(.+,.+\\))$");
+
+  function isAllowedChar(ch) {
+    if (ALLOWED_SYMBOLS.indexOf(ch) !== -1) return true;
+    var code = ch.codePointAt(0);
+    if (code >= 0x20 && code <= 0x7E) return true;
+    for (var i = 0; i < HANGUL_RANGES.length; i++) {
+      if (code >= HANGUL_RANGES[i][0] && code <= HANGUL_RANGES[i][1]) return true;
+    }
+    if (code >= 0x00C0 && code <= 0x024F && LATIN_LETTER.test(ch)) return true;
+    return false;
+  }
+
+  function stripUnsupportedChars(text, replacement) {
+    replacement = replacement || "";
+    if (!text) return "";
+    var normalised = Array.from(String(text).normalize("NFKC"));
+    var out = [];
+    var dropped = false;
+    for (var i = 0; i < normalised.length; i++) {
+      var ch = normalised[i];
+      if (ch === "\n") { out.push("\n"); dropped = false; }
+      else if (ch === "\t") { out.push(" "); dropped = false; }
+      else if (isAllowedChar(ch)) { out.push(ch); dropped = false; }
+      else {
+        if (replacement && !dropped) out.push(replacement);
+        dropped = true;
+      }
+    }
+    var cleaned = out.join("").replace(WS_GLOBAL, " ");
+    cleaned = cleaned.split("\n").map(function (line) { return line.trim(); }).join("\n");
+    cleaned = cleaned.replace(/\n{3,}/g, "\n\n");
+    return cleaned.trim();
+  }
+
+  function findUnsupportedChars(text) {
+    var seen = [];
+    var chars = Array.from(String(text || "").normalize("NFKC"));
+    for (var i = 0; i < chars.length; i++) {
+      var ch = chars[i];
+      if (ch === "\n" || ch === "\t" || ch === " ") continue;
+      if (!isAllowedChar(ch) && seen.indexOf(ch) === -1) seen.push(ch);
+    }
+    return seen;
+  }
+
+  function charWidthHundredths(ch) {
+    if (ch === " ") return 32;
+    var code = ch.codePointAt(0);
+    if (code < 0x80) return /[0-9A-Za-z]/.test(ch) ? 58 : 36;
+    return 100;
+  }
+
+  function measureTextWidth(text) {
+    // Hundredths as integers: Python 3.12 sums floats with compensation, so
+    // a naive float loop here disagreed at exact boundaries (20.000000000000004).
+    var total = 0;
+    var chars = Array.from(text);
+    for (var i = 0; i < chars.length; i++) total += charWidthHundredths(chars[i]);
+    return total / 100;
+  }
+
+  function splitLongWord(word, maxWidth, measure) {
+    var pieces = [];
+    var current = "";
+    var chars = Array.from(word);
+    for (var i = 0; i < chars.length; i++) {
+      var ch = chars[i];
+      var candidate = current + ch;
+      if (current && measure(candidate) > maxWidth) {
+        pieces.push(current);
+        current = ch;
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) pieces.push(current);
+    return pieces;
+  }
+
+  function greedyWrap(paragraph, maxWidth, measure, splitLong) {
+    var lines = [];
+    var current = "";
+    var words = paragraph.split(/\s+/).filter(Boolean);
+    for (var w = 0; w < words.length; w++) {
+      var word = words[w];
+      var candidate = current ? current + " " + word : word;
+      if (!current) {
+        if (splitLong && measure(word) > maxWidth) {
+          var pieces = splitLongWord(word, maxWidth, measure);
+          for (var p = 0; p < pieces.length - 1; p++) lines.push(pieces[p]);
+          current = pieces[pieces.length - 1];
+        } else {
+          current = word;
+        }
+        continue;
+      }
+      if (measure(candidate) <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        if (splitLong && measure(word) > maxWidth) {
+          var pieces2 = splitLongWord(word, maxWidth, measure);
+          for (var q = 0; q < pieces2.length - 1; q++) lines.push(pieces2[q]);
+          current = pieces2[pieces2.length - 1];
+        } else {
+          current = word;
+        }
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  function core(line) {
+    var chars = Array.from(line);
+    var start = 0;
+    var end = chars.length;
+    while (start < end && CORE_CHARS.indexOf(chars[start]) !== -1) start++;
+    while (end > start && CORE_CHARS.indexOf(chars[end - 1]) !== -1) end--;
+    return chars.slice(start, end).join("");
+  }
+
+  function rebalanceOrphan(paragraph, lines, maxWidth, measure) {
+    if (lines.length < 2 || Array.from(core(lines[lines.length - 1])).length > 1) return lines;
+    var factors = [0.95, 0.9, 0.85, 0.8];
+    for (var f = 0; f < factors.length; f++) {
+      var candidate = greedyWrap(paragraph, maxWidth * factors[f], measure, false);
+      if (candidate.length <= lines.length && Array.from(core(candidate[candidate.length - 1])).length > 1) {
+        return candidate;
+      }
+    }
+    var previousWords = lines[lines.length - 2].split(/\s+/).filter(Boolean);
+    if (previousWords.length >= 2) {
+      var moved = previousWords[previousWords.length - 1] + " " + lines[lines.length - 1];
+      if (measure(moved) <= maxWidth * 1.02) {
+        lines[lines.length - 2] = previousWords.slice(0, -1).join(" ");
+        lines[lines.length - 1] = moved;
+      }
+    }
+    return lines;
+  }
+
+  function wrapKoreanLines(text, maxWidth, opts) {
+    opts = opts || {};
+    var measure = opts.measure || measureTextWidth;
+    var maxLines = opts.maxLines === undefined ? null : opts.maxLines;
+    var ellipsis = opts.ellipsis === undefined ? "…" : opts.ellipsis;
+    var orphanGuard = opts.orphanGuard === undefined ? true : opts.orphanGuard;
+    if (!(maxWidth > 0)) throw new Error("max_width must be positive");
+    if (!text || !String(text).trim()) return "";
+    var paragraphs = String(text).split("\n");
+    var result = [];
+    for (var p = 0; p < paragraphs.length; p++) {
+      var paragraph = paragraphs[p].replace(WS_GLOBAL, " ").trim();
+      if (!paragraph) {
+        if (result.length && result[result.length - 1] !== "") result.push("");
+        continue;
+      }
+      var lines = greedyWrap(paragraph, maxWidth, measure, true);
+      if (orphanGuard) lines = rebalanceOrphan(paragraph, lines, maxWidth, measure);
+      for (var i = 0; i < lines.length; i++) result.push(lines[i]);
+    }
+    if (maxLines !== null && maxLines > 0 && result.length > maxLines) {
+      result = result.slice(0, maxLines);
+      var last = result[result.length - 1];
+      while (last && measure(last + ellipsis) > maxWidth) {
+        last = Array.from(last).slice(0, -1).join("");
+      }
+      result[result.length - 1] = last.replace(/\s+$/, "") + ellipsis;
+    }
+    return result.join("\n");
+  }
+
+  function sequenceRatio(a, b) {
+    var queue = [[0, a.length, 0, b.length]];
+    var matches = 0;
+    while (queue.length) {
+      var seg = queue.shift();
+      var alo = seg[0], ahi = seg[1], blo = seg[2], bhi = seg[3];
+      var besti = alo, bestj = blo, bestsize = 0;
+      var j2len = {};
+      for (var i = alo; i < ahi; i++) {
+        var newj2len = {};
+        for (var j = blo; j < bhi; j++) {
+          if (a[i] === b[j]) {
+            var k = (j2len[j - 1] || 0) + 1;
+            newj2len[j] = k;
+            if (k > bestsize) {
+              bestsize = k;
+              besti = i - k + 1;
+              bestj = j - k + 1;
+            }
+          }
+        }
+        j2len = newj2len;
+      }
+      if (bestsize > 0) {
+        matches += bestsize;
+        if (alo < besti && blo < bestj) queue.push([alo, besti, blo, bestj]);
+        if (besti + bestsize < ahi && bestj + bestsize < bhi) {
+          queue.push([besti + bestsize, ahi, bestj + bestsize, bhi]);
+        }
+      }
+    }
+    var total = a.length + b.length;
+    return total ? (2 * matches) / total : 1.0;
+  }
+
+  function getCloseMatches(word, possibilities, n, cutoff) {
+    n = n === undefined ? 3 : n;
+    cutoff = cutoff === undefined ? 0.6 : cutoff;
+    if (!(n > 0)) throw new Error("n must be > 0");
+    if (!cutoff) return [];
+    var result = [];
+    for (var i = 0; i < possibilities.length; i++) {
+      var x = possibilities[i];
+      var r = sequenceRatio(x, word);
+      if (r >= cutoff) result.push([r, x]);
+    }
+    result.sort(function (a, b) {
+      if (b[0] !== a[0]) return b[0] - a[0];
+      if (a[1] === b[1]) return 0;
+      return a[1] < b[1] ? 1 : -1;
+    });
+    return result.slice(0, n).map(function (pair) { return pair[1]; });
+  }
+
+  function unknownKeyMessage(kind, key, allowed) {
+    var matches = getCloseMatches(key, allowed, 1, 0.6);
+    var hint = matches.length ? " (did you mean '" + matches[0] + "'?)" : "";
+    return "unknown " + kind + " '" + key + "'" + hint + "; it is ignored";
+  }
+
+  function formatG(n) {
+    if (!isFinite(n)) return String(n);
+    if (Number.isInteger(n)) return String(n);
+    return String(Number(Number(n).toFixed(6)));
+  }
+
+  function round3(n) {
+    return Math.round((n + 1e-12) * 1000) / 1000;
+  }
+
+  function pyRepr(value) {
+    if (value === null || value === undefined) return "None";
+    if (value === true) return "True";
+    if (value === false) return "False";
+    if (typeof value === "string") return "'" + value.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+    if (Array.isArray(value)) return "[" + value.map(pyRepr).join(", ") + "]";
+    if (typeof value === "object") {
+      return "{" + Object.keys(value).map(function (k) { return pyRepr(k) + ": " + pyRepr(value[k]); }).join(", ") + "}";
+    }
+    return String(value);
+  }
+
+  function toNumber(value) {
+    if (typeof value === "number") return value;
+    if (typeof value === "string") {
+      var t = value.trim();
+      if (!t) return NaN;
+      var lower = t.toLowerCase();
+      if (lower === "inf" || lower === "+inf" || lower === "infinity" || lower === "+infinity") return Infinity;
+      if (lower === "-inf" || lower === "-infinity") return -Infinity;
+      if (lower === "nan" || lower === "+nan" || lower === "-nan") return NaN;
+      return Number(t);
+    }
+    return NaN;
+  }
+
+  function isPyTruthy(value) {
+    if (value === undefined || value === null || value === false || value === 0 || value === "") return false;
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === "object") return Object.keys(value).length > 0;
+    return true;
+  }
+
+  function quoteText(text, limit) {
+    limit = limit || 60;
+    var flat = String(text).trim().split(/\s+/).filter(Boolean).join(" ");
+    var chars = Array.from(flat);
+    if (chars.length > limit) flat = chars.slice(0, limit - 1).join("") + "…";
+    return '"' + flat + '"';
+  }
+
+  function validateScript(raw) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      return { ok: false, message: "top level must be a JSON object" };
+    }
+    var rawScenes = raw.scenes;
+    if (!Array.isArray(rawScenes) || rawScenes.length === 0) {
+      return { ok: false, message: "'scenes' must be a non-empty list" };
+    }
+    var ratio = raw.ratio === undefined ? CONST.defaults.ratio : String(raw.ratio);
+    if (!CONST.ratioSizes[ratio]) {
+      return {
+        ok: false,
+        message: "unsupported ratio " + pyRepr(ratio) + "; use one of " +
+          Object.keys(CONST.ratioSizes).sort().join(", ")
+      };
+    }
+    var scenes = [];
+    for (var i = 0; i < rawScenes.length; i++) {
+      var index = i + 1;
+      var rawScene = rawScenes[i];
+      if (rawScene === null || typeof rawScene !== "object" || Array.isArray(rawScene)) {
+        return { ok: false, message: "scene " + index + " must be an object" };
+      }
+      var rawValue = rawScene.text === undefined ? "" : rawScene.text;
+      if (typeof rawValue !== "string") {
+        return { ok: false, message: "scene " + index + " 'text' must be a string" };
+      }
+      var rawText = rawValue.trim();
+      if (!rawText) {
+        return { ok: false, message: "scene " + index + " needs non-empty 'text'" };
+      }
+      if (typeof rawScene.image !== "string" || !rawScene.image.trim()) {
+        return { ok: false, message: "scene " + index + " 'image' must be a non-empty string path" };
+      }
+      var duration = rawScene.duration === undefined ? null : rawScene.duration;
+      if (duration !== null) {
+        if (typeof duration === "boolean") {
+          return { ok: false, message: "scene " + index + " 'duration' must be a number" };
+        }
+        var dn = toNumber(duration);
+        if (isNaN(dn)) {
+          return { ok: false, message: "scene " + index + " 'duration' must be a number" };
+        }
+        if (!isFinite(dn)) {
+          return { ok: false, message: "scene " + index + " 'duration' must be a finite number" };
+        }
+        if (dn <= 0) {
+          return { ok: false, message: "scene " + index + " 'duration' must be positive" };
+        }
+        duration = dn;
+      }
+      var narration = rawScene.narration === undefined ? null : rawScene.narration;
+      if (narration !== null && typeof narration !== "string") {
+        return { ok: false, message: "scene " + index + " 'narration' must be a string" };
+      }
+      var badge = rawScene.badge === undefined ? null : rawScene.badge;
+      if (badge !== null && typeof badge !== "string") {
+        return { ok: false, message: "scene " + index + " 'badge' must be a string" };
+      }
+      var scenePosition = rawScene.subtitle_position === undefined ? null : rawScene.subtitle_position;
+      if (scenePosition !== null) {
+        if (typeof scenePosition !== "string" || CONST.subtitlePositions.indexOf(scenePosition) === -1) {
+          return {
+            ok: false,
+            message: "scene " + index + " 'subtitle_position' must be one of " +
+              CONST.subtitlePositions.join(", ") + ", not " + pyRepr(scenePosition)
+          };
+        }
+      }
+      var rawId = rawScene.id === undefined ? null : rawScene.id;
+      var sceneId;
+      if (rawId === null) {
+        sceneId = String(index).padStart(2, "0");
+      } else if (typeof rawId !== "string") {
+        return { ok: false, message: "scene " + index + " 'id' must be a string" };
+      } else {
+        sceneId = rawId.trim() || String(index).padStart(2, "0");
+      }
+      var subtitleRaw = rawScene.subtitle === undefined ? true : rawScene.subtitle;
+      var subtitle;
+      if (typeof subtitleRaw === "boolean") subtitle = subtitleRaw;
+      else if (typeof subtitleRaw === "number" && Number.isInteger(subtitleRaw) && (subtitleRaw === 0 || subtitleRaw === 1)) subtitle = !!subtitleRaw;
+      else {
+        return {
+          ok: false,
+          message: "scene " + index + " 'subtitle' must be true or false (JSON boolean), not " + pyRepr(subtitleRaw)
+        };
+      }
+      var overlay = rawScene.overlay === undefined ? null : rawScene.overlay;
+      if (!isPyTruthy(overlay)) {
+        overlay = null;
+      } else if (typeof overlay !== "string" || !overlay.trim()) {
+        return { ok: false, message: "scene " + index + " 'overlay' must be a non-empty string path" };
+      }
+      scenes.push({
+        index: index,
+        id: sceneId,
+        rawText: rawText,
+        text: stripUnsupportedChars(rawText),
+        image: rawScene.image,
+        duration: duration,
+        badge: badge,
+        subtitle: subtitle,
+        subtitlePosition: scenePosition,
+        narration: narration,
+        overlay: overlay
+      });
+    }
+    var bgm = raw.bgm === undefined ? null : raw.bgm;
+    if (isPyTruthy(bgm) && (typeof bgm !== "string" || !bgm.trim())) {
+      return { ok: false, message: "'bgm' must be a non-empty string path" };
+    }
+    var bgmVolumeRaw = raw.bgm_volume === undefined ? CONST.defaults.bgmVolume : raw.bgm_volume;
+    if (typeof bgmVolumeRaw === "boolean") return { ok: false, message: "'bgm_volume' must be a number" };
+    var bgmVolume = toNumber(bgmVolumeRaw);
+    if (isNaN(bgmVolume)) return { ok: false, message: "'bgm_volume' must be a number" };
+    if (!isFinite(bgmVolume)) return { ok: false, message: "'bgm_volume' must be a finite number" };
+    if (bgmVolume < 0 || bgmVolume > 1) return { ok: false, message: "'bgm_volume' must be between 0 and 1" };
+    var fpsRaw = raw.fps === undefined ? CONST.defaults.fps : raw.fps;
+    if (typeof fpsRaw === "boolean") return { ok: false, message: "'fps' must be a number" };
+    var fpsValue = toNumber(fpsRaw);
+    if (isNaN(fpsValue)) return { ok: false, message: "'fps' must be a number" };
+    if (!isFinite(fpsValue)) return { ok: false, message: "'fps' must be a finite number" };
+    if (fpsValue !== Math.trunc(fpsValue) || fpsValue <= 0) {
+      return { ok: false, message: "'fps' must be a positive whole number" };
+    }
+    var fadeRaw = raw.fade === undefined ? CONST.defaults.fade : raw.fade;
+    if (typeof fadeRaw === "boolean") return { ok: false, message: "'fade' must be a number" };
+    var fade = toNumber(fadeRaw);
+    if (isNaN(fade)) return { ok: false, message: "'fade' must be a number" };
+    if (!isFinite(fade)) return { ok: false, message: "'fade' must be a finite number" };
+    if (fade < 0) return { ok: false, message: "'fade' must be zero or a positive number of seconds" };
+    var tailRaw = raw.tail_pad === undefined ? CONST.defaults.tailPad : raw.tail_pad;
+    if (typeof tailRaw === "boolean") return { ok: false, message: "'tail_pad' must be a number" };
+    var tailPad = toNumber(tailRaw);
+    if (isNaN(tailPad)) return { ok: false, message: "'tail_pad' must be a number" };
+    if (!isFinite(tailPad)) return { ok: false, message: "'tail_pad' must be a finite number" };
+    if (tailPad < 0) return { ok: false, message: "'tail_pad' must be zero or a positive number of seconds" };
+    var voice = raw.voice === undefined ? CONST.defaults.voice : raw.voice;
+    var rate = raw.rate === undefined ? CONST.defaults.rate : raw.rate;
+    var names = [["voice", voice], ["rate", rate]];
+    for (var n = 0; n < names.length; n++) {
+      if (typeof names[n][1] !== "string" || !names[n][1].trim()) {
+        return { ok: false, message: "'" + names[n][0] + "' must be a non-empty string" };
+      }
+    }
+    voice = voice.trim();
+    rate = rate.trim();
+    if (!RATE_RE.test(rate)) {
+      return { ok: false, message: "'rate' must look like '+0%' or '-7%', not " + pyRepr(rate) };
+    }
+    if (!VOICE_RE.test(voice)) {
+      return {
+        ok: false,
+        message: "'voice' is not an edge-tts voice name like 'ko-KR-SunHiNeural', not " + pyRepr(voice)
+      };
+    }
+    var topPosition = raw.subtitle_position === undefined ? CONST.defaults.subtitlePosition : raw.subtitle_position;
+    if (typeof topPosition !== "string" || CONST.subtitlePositions.indexOf(topPosition) === -1) {
+      return {
+        ok: false,
+        message: "'subtitle_position' must be one of " + CONST.subtitlePositions.join(", ") +
+          ", not " + pyRepr(topPosition)
+      };
+    }
+    var title = raw.title === undefined ? "" : raw.title;
+    if (title === null) title = "";
+    if (typeof title !== "string") return { ok: false, message: "'title' must be a string" };
+    return {
+      ok: true,
+      script: {
+        title: title,
+        ratio: ratio,
+        subtitlePosition: topPosition,
+        tailPad: tailPad,
+        scenes: scenes
+      }
+    };
+  }
+
+  function buildReport(raw, opts) {
+    opts = opts || {};
+    var captionWidth = opts.captionWidth === undefined ? CONST.defaultCaptionWidth : Number(opts.captionWidth);
+    var maxLines = opts.maxCaptionLines === undefined ? CONST.defaultMaxCaptionLines : Number(opts.maxCaptionLines);
+    if (!(captionWidth > 0)) return { fatal: "caption_width must be positive", issues: [], scenes: [], errors: 0, warnings: 0, ok: false, sceneCount: 0, cueCount: 0, estimatedDuration: 0, overlayOverflows: 0 };
+    if (!(maxLines >= 1)) return { fatal: "max_caption_lines must be at least 1", issues: [], scenes: [], errors: 0, warnings: 0, ok: false, sceneCount: 0, cueCount: 0, estimatedDuration: 0, overlayOverflows: 0 };
+    var validated = validateScript(raw);
+    if (!validated.ok) {
+      return { fatal: validated.message, issues: [], scenes: [], errors: 0, warnings: 0, ok: false, sceneCount: 0, cueCount: 0, estimatedDuration: 0, overlayOverflows: 0 };
+    }
+    var sc = validated.script;
+    var layout = CONST.overlay[sc.ratio];
+    var issues = [];
+    var rawKeys = Object.keys(raw);
+    for (var k = 0; k < rawKeys.length; k++) {
+      if (CONST.topLevelKeys.indexOf(rawKeys[k]) === -1) {
+        issues.push({
+          level: "warning", code: "unknown-key",
+          message: unknownKeyMessage("top-level key", rawKeys[k], CONST.topLevelKeys),
+          scene: null, scene_id: ""
+        });
+      }
+    }
+    var seen = {};
+    var scenesOut = [];
+    var total = 0;
+    var clock = 0;
+    var cueCount = 0;
+    var overflows = 0;
+    for (var i = 0; i < sc.scenes.length; i++) {
+      var scene = sc.scenes[i];
+      var index = i + 1;
+      var rawScene = raw.scenes[i];
+      var sceneKeys = Object.keys(rawScene);
+      for (var rk = 0; rk < sceneKeys.length; rk++) {
+        if (CONST.sceneKeys.indexOf(sceneKeys[rk]) === -1) {
+          issues.push({
+            level: "warning", code: "unknown-key",
+            message: unknownKeyMessage("key", sceneKeys[rk], CONST.sceneKeys),
+            scene: index, scene_id: scene.id
+          });
+        }
+      }
+      var duration = scene.duration !== null
+        ? Math.max(CONST.minSceneDuration, round3(scene.duration))
+        : Math.max(CONST.minSceneDuration, round3(CONST.defaultSceneDuration));
+      total += duration;
+      var start = round3(clock);
+      var end = round3(clock + duration);
+      clock = end;
+
+      if (Object.prototype.hasOwnProperty.call(seen, scene.id)) {
+        issues.push({
+          level: "error", code: "duplicate-id",
+          message: "id " + pyRepr(scene.id) + " is already used by scene " + seen[scene.id] +
+            "; a scene id names its narration file, so --audio-dir would give both scenes the same voice",
+          scene: index, scene_id: scene.id
+        });
+      } else {
+        seen[scene.id] = index;
+      }
+
+      var dropped = [];
+      var fields = [];
+      var fieldNames = ["text", "narration", "badge"];
+      for (var fn = 0; fn < fieldNames.length; fn++) {
+        var value = rawScene[fieldNames[fn]];
+        if (typeof value !== "string") continue;
+        var found = findUnsupportedChars(value);
+        if (found.length) {
+          fields.push(fieldNames[fn]);
+          for (var d = 0; d < found.length; d++) dropped.push(found[d]);
+        }
+      }
+      if (dropped.length) {
+        var chars = [];
+        for (var u = 0; u < dropped.length; u++) if (chars.indexOf(dropped[u]) === -1) chars.push(dropped[u]);
+        var shown = chars.slice(0, 6).join(" ") + (chars.length > 6 ? " …" : "");
+        var noun = chars.length === 1 ? "character" : "characters";
+        var message = fields.join("/") + " loses " + chars.length + " " + noun +
+          " a Korean font may not draw (" + shown + ")";
+        if (fields.indexOf("text") !== -1 && scene.text) {
+          message += "; the subtitle will read " + quoteText(scene.text);
+        }
+        issues.push({
+          level: "warning", code: "unsupported-chars", message: message,
+          scene: index, scene_id: scene.id
+        });
+      }
+
+      if (scene.duration !== null && scene.duration < CONST.minSceneDuration) {
+        issues.push({
+          level: "warning", code: "clamped-duration",
+          message: "duration " + formatG(scene.duration) + "s is below the " +
+            formatG(CONST.minSceneDuration) + "s minimum; it will render as " +
+            formatG(CONST.minSceneDuration) + "s",
+          scene: index, scene_id: scene.id
+        });
+      }
+
+      var captionLines = [];
+      var overlayLines = [];
+      if (scene.subtitle && scene.text) {
+        captionLines = wrapKoreanLines(scene.text, captionWidth).split("\n");
+        overlayLines = wrapKoreanLines(scene.text, layout.wrap_width).split("\n");
+        if (captionLines.length > maxLines) {
+          issues.push({
+            level: "warning", code: "caption-overflow",
+            message: "subtitle wraps to " + captionLines.length + " lines at " +
+              formatG(captionWidth) + " characters (limit " + maxLines +
+              ") and will cover the image; split the scene or shorten the text",
+            scene: index, scene_id: scene.id
+          });
+        }
+      }
+      var overflow = overlayLines.length > maxLines;
+      if (overflow) overflows++;
+      var position = scene.subtitlePosition || sc.subtitlePosition;
+      var cue = null;
+      if (scene.subtitle && scene.text) {
+        cueCount++;
+        cue = { index: cueCount, start: start, end: end };
+      }
+      scenesOut.push({
+        index: index,
+        id: scene.id,
+        rawText: rawScene.text,
+        text: scene.text,
+        rawBadge: typeof rawScene.badge === "string" ? rawScene.badge : "",
+        badge: scene.badge ? stripUnsupportedChars(scene.badge) : "",
+        narration: scene.narration,
+        subtitle: scene.subtitle,
+        duration: duration,
+        start: start,
+        end: end,
+        cue: cue,
+        position: position,
+        image: rawScene.image,
+        overlay: scene.overlay,
+        captionLines: captionLines,
+        overlayLines: overlayLines,
+        overlayOverflow: overflow,
+        droppedText: findUnsupportedChars(typeof rawScene.text === "string" ? rawScene.text : ""),
+        droppedBadge: typeof rawScene.badge === "string" ? findUnsupportedChars(rawScene.badge) : [],
+        droppedNarration: typeof rawScene.narration === "string" ? findUnsupportedChars(rawScene.narration) : [],
+        issues: []
+      });
+    }
+    for (var s = 0; s < scenesOut.length; s++) {
+      (function (sceneOut) {
+        sceneOut.issues = issues.filter(function (it) { return it.scene === sceneOut.index; });
+      })(scenesOut[s]);
+    }
+    var errors = issues.filter(function (it) { return it.level === "error"; }).length;
+    var warnings = issues.filter(function (it) { return it.level === "warning"; }).length;
+    return {
+      fatal: null,
+      title: sc.title || "script.json",
+      ratio: sc.ratio,
+      ok: errors === 0,
+      errors: errors,
+      warnings: warnings,
+      sceneCount: sc.scenes.length,
+      cueCount: cueCount,
+      estimatedDuration: round3(total),
+      overlayOverflows: overflows,
+      issues: issues,
+      scenes: scenesOut,
+      captionWidth: captionWidth,
+      maxCaptionLines: maxLines,
+      overlayLayout: layout,
+      guides: CONST.guides[sc.ratio]
+    };
+  }
+
+  /* ---------- browser UI (skipped when no DOM, e.g. Node verification) ---------- */
+
+  function esc(value) {
+    return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+  }
+
+  function pct(value) {
+    return (value * 100).toFixed(4) + "%";
+  }
+
+  function issueHtml(issue) {
+    var label = issue.level === "error" ? "오류" : "경고";
+    var where = issue.scene === null || issue.scene === undefined
+      ? ""
+      : '<span class="muted">장면 ' + esc(issue.scene) + (issue.scene_id ? " (" + esc(issue.scene_id) + ")" : "") + '</span> ';
+    return '<li class="issue ' + esc(issue.level) + '"><span class="tag">' + label + "</span><span>" +
+      where + esc(issue.message) + '</span><span class="code">' + esc(issue.code) + "</span></li>";
+  }
+
+  function init(api) {
+    var DATA = api.data;
+    var CONST = api.constants;
+    var input = document.getElementById("script-input");
+    var statusEl = document.getElementById("status");
+    var statsEl = document.getElementById("stats");
+    var issuesEl = document.getElementById("issues");
+    var scenesEl = document.getElementById("scenes");
+    var widthInput = document.getElementById("caption-width");
+    var linesInput = document.getElementById("max-lines");
+    var guideBtn = document.getElementById("toggle-guides");
+    var root = document.getElementById("demo");
+    var posButtons = document.querySelectorAll("[data-pos]");
+    var caseButtons = document.querySelectorAll("[data-case]");
+    var overridePosition = "scene";
+    var activeCase = null;
+
+    function setActiveCase(id) {
+      activeCase = id;
+      for (var i = 0; i < caseButtons.length; i++) {
+        var on = caseButtons[i].getAttribute("data-case") === id;
+        caseButtons[i].className = on ? "on" : "";
+      }
+    }
+
+    function stageHtml(scene, report) {
+      var guides = report.guides;
+      var grid = guides.grid;
+      var pos = overridePosition === "scene" ? scene.position : overridePosition;
+      var notes = [];
+      if (!scene.subtitle) notes.push("자막 숨김(subtitle: false)");
+      if (scene.overlay) notes.push("미리 만든 오버레이 사용: " + scene.overlay);
+      if (scene.overlayOverflow) {
+        notes.push("렌더 폭 기준 " + scene.overlayLines.length + "줄 (권장 " + report.maxCaptionLines + "줄)");
+      }
+      var badge = scene.badge
+        ? '<div class="frame-badge">' + esc(scene.badge) + "</div>"
+        : "";
+      var caption = "";
+      if (scene.overlayLines.length) {
+        var lines = scene.overlayLines.map(function (line) {
+          return '<span class="line">' + esc(line) + "</span>";
+        }).join("");
+        caption = '<div class="caption">' + lines + "</div>";
+      }
+      var note = notes.length
+        ? '<div class="stage-note">' + esc(notes.join(" · ")) + "</div>"
+        : "";
+      return '<div class="stage" data-ratio="' + esc(report.ratio) + '" data-pos="' + esc(pos) + '">' +
+        '<div class="stage-tag">' + esc(scene.id) + "</div>" +
+        '<div class="guides">' +
+        '<div class="g-zone top" style="height: ' + pct(guides.top) + '">상단 UI</div>' +
+        '<div class="g-zone bottom" style="height: ' + pct(guides.bottom) + '">하단 UI · 캡션·버튼</div>' +
+        '<div class="g-grid" style="left: ' + pct(grid.left) + "; top: " + pct(grid.top) +
+        "; width: " + pct(grid.width) + "; height: " + pct(grid.height) + '">프로필 그리드 3:4</div>' +
+        "</div>" +
+        '<div class="ui">' + badge + caption + "</div>" +
+        note +
+        "</div>";
+    }
+
+    function sceneHtml(scene, report) {
+      var positionLabel = { top: "위", center: "가운데", bottom: "아래" }[scene.position] || scene.position;
+      var cue = scene.cue
+        ? scene.cue.index + "번 큐 · " + scene.cue.start.toFixed(2) + "s – " + scene.cue.end.toFixed(2) + "s"
+        : "자막 없음";
+      var beforeAfter = "";
+      if (scene.subtitle) {
+        if (scene.rawText && scene.rawText !== scene.text) {
+          var marked = Array.from(scene.rawText).map(function (ch) {
+            return scene.droppedText.indexOf(ch) !== -1 ? "<mark>" + esc(ch) + "</mark>" : esc(ch);
+          }).join("");
+          beforeAfter =
+            '<div class="ba">' +
+            '<div class="ba-box"><span class="ba-label">Before — 대본에 쓴 그대로</span>' + marked + "</div>" +
+            '<div class="ba-box after"><span class="ba-label">After — 자막에 실제로 그려지는 글자</span>' + esc(scene.text) + "</div>" +
+            "</div>";
+        } else {
+          beforeAfter = '<div class="ba"><div class="ba-box after"><span class="ba-label">자막 텍스트</span>' +
+            esc(scene.text) + "</div></div>";
+        }
+      }
+      var chips = scene.overlayLines.map(function (line, i) {
+        return '<li class="' + (i + 1 > report.maxCaptionLines ? "over" : "") + '">' +
+          (i + 1) + "줄 · " + Array.from(line).length + "자</li>";
+      }).join("");
+      var issuesHtml = scene.issues.length
+        ? '<ul class="issue-list">' + scene.issues.map(issueHtml).join("") + "</ul>"
+        : '<span class="muted">문제 없음</span>';
+      return '<article class="scene">' +
+        '<div class="scene-head"><h3>장면 ' + scene.index + ' · <span class="sid">' + esc(scene.id) + "</span></h3>" +
+        '<span class="chip">' + esc(formatG(scene.duration)) + "s</span>" +
+        '<span class="chip">자막 위치 ' + esc(positionLabel) + "</span>" +
+        '<span class="chip">' + esc(cue) + "</span>" +
+        (scene.overlayLines.length ? '<span class="chip">' + scene.overlayLines.length + "줄</span>" : "") +
+        "</div>" +
+        '<div class="scene-body">' +
+        stageHtml(scene, report) +
+        '<div class="scene-info">' +
+        '<dl class="kv"><dt>이미지</dt><dd>' + esc(scene.image) + "</dd>" +
+        "<dt>글자 수 / 줄</dt><dd>" + Array.from(scene.text).length + "자 · 렌더 기준 " +
+        scene.overlayLines.length + "줄 · 점검 기준 " + scene.captionLines.length + "줄</dd>" +
+        "<dt>한 줄 폭</dt><dd>" + esc(formatG(report.overlayLayout.wrap_width)) + "자 (렌더 폭 기준, " +
+        report.overlayLayout.width + "×" + report.overlayLayout.height + " · 글자 " +
+        report.overlayLayout.font_size + "px)</dd></dl>" +
+        beforeAfter +
+        '<div class="kv"><dt>렌더 기준 줄</dt><dd>' + (chips ? '<ul class="line-list">' + chips + "</ul>" : '<span class="muted">—</span>') + "</dd></div>" +
+        '<div class="kv"><dt>장면 점검</dt><dd>' + issuesHtml + "</dd></div>" +
+        "</div></div></article>";
+    }
+
+    function renderFatal(message) {
+      statusEl.className = "status err";
+      statusEl.innerHTML = "대본 오류<span class=\"sub\">" + esc(message) + "</span>";
+      statsEl.innerHTML = "";
+      issuesEl.innerHTML = "";
+      scenesEl.innerHTML = "";
+    }
+
+    function renderReport(report) {
+      var cls, text, sub;
+      if (report.errors) {
+        cls = "err";
+        text = "확인 필요 — 오류 " + report.errors + "건 · 경고 " + report.warnings + "건";
+        sub = "오류를 고치면 build·report가 멈추지 않습니다.";
+      } else if (report.warnings) {
+        cls = "warn";
+        text = "경고 " + report.warnings + "건";
+        sub = "렌더는 가능하지만 자막 손질을 권합니다.";
+      } else {
+        cls = "ok";
+        text = "통과 — 문제 없음";
+        sub = "이 대본은 kr-shorts lint --no-files를 통과합니다.";
+      }
+      statusEl.className = "status " + cls;
+      statusEl.innerHTML = esc(text) + '<span class="sub">' + esc(report.title + " · " + report.ratio + " · " + sub) + "</span>";
+
+      var stats = [
+        ["장면", report.sceneCount, ""],
+        ["자막 큐", report.cueCount, ""],
+        ["예상 길이", "~" + report.estimatedDuration.toFixed(1) + "s", ""],
+        ["오류", report.errors, report.errors ? "err" : "ok"],
+        ["경고", report.warnings, report.warnings ? "warn" : "ok"]
+      ];
+      statsEl.innerHTML = stats.map(function (s) {
+        return '<div class="stat"><div class="label">' + s[0] + '</div><div class="value ' + s[2] + '">' + esc(s[1]) + "</div></div>";
+      }).join("");
+
+      var globalIssues = report.issues.filter(function (it) { return it.scene === null || it.scene === undefined; });
+      issuesEl.innerHTML = globalIssues.length
+        ? '<div class="issue-card"><ul class="issue-list">' + globalIssues.map(issueHtml).join("") + "</ul></div>"
+        : "";
+
+      scenesEl.innerHTML = report.scenes.map(function (scene) { return sceneHtml(scene, report); }).join("");
+    }
+
+    function run() {
+      var raw;
+      try {
+        raw = JSON.parse(input.value);
+      } catch (err) {
+        renderFatal("JSON 파싱 오류: " + err.message);
+        return;
+      }
+      var width = parseFloat(widthInput.value);
+      var lines = parseInt(linesInput.value, 10);
+      if (!(width > 0)) { renderFatal("자막 폭은 1 이상이어야 합니다."); return; }
+      if (!(lines >= 1)) { renderFatal("최대 줄은 1 이상이어야 합니다."); return; }
+      var report = api.buildReport(raw, { captionWidth: width, maxCaptionLines: lines });
+      if (report.fatal) { renderFatal(report.fatal); return; }
+      renderReport(report);
+    }
+
+    function loadCase(id) {
+      var found = null;
+      for (var i = 0; i < DATA.cases.length; i++) {
+        if (DATA.cases[i].id === id) { found = DATA.cases[i]; break; }
+      }
+      if (!found) return;
+      input.value = JSON.stringify(found.script, null, 2);
+      widthInput.value = CONST.defaultCaptionWidth;
+      linesInput.value = CONST.defaultMaxCaptionLines;
+      setActiveCase(id);
+      run();
+    }
+
+    for (var c = 0; c < caseButtons.length; c++) {
+      (function (btn) {
+        btn.addEventListener("click", function () { loadCase(btn.getAttribute("data-case")); });
+      })(caseButtons[c]);
+    }
+    document.getElementById("run-btn").addEventListener("click", run);
+    for (var p = 0; p < posButtons.length; p++) {
+      (function (btn) {
+        btn.addEventListener("click", function () {
+          overridePosition = btn.getAttribute("data-pos");
+          for (var i = 0; i < posButtons.length; i++) {
+            posButtons[i].className = "seg" + (posButtons[i] === btn ? " on" : "");
+          }
+          run();
+        });
+      })(posButtons[p]);
+    }
+    if (guideBtn) {
+      guideBtn.addEventListener("click", function () {
+        var hidden = root.className.indexOf("hide-guides") !== -1;
+        root.className = hidden ? root.className.replace(/\s*hide-guides/g, "") : root.className + " hide-guides";
+        guideBtn.className = "seg" + (hidden ? " on" : "");
+        guideBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
+      });
+    }
+    input.addEventListener("keydown", function (event) {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        run();
+      }
+    });
+    widthInput.addEventListener("change", run);
+    linesInput.addEventListener("change", run);
+    loadCase(activeCase || (DATA.cases.length ? DATA.cases[0].id : ""));
+  }
+
+  var api = {
+    data: DATA,
+    constants: CONST,
+    stripUnsupportedChars: stripUnsupportedChars,
+    findUnsupportedChars: findUnsupportedChars,
+    measureTextWidth: measureTextWidth,
+    wrapKoreanLines: wrapKoreanLines,
+    getCloseMatches: getCloseMatches,
+    validateScript: validateScript,
+    buildReport: buildReport
+  };
+  if (typeof document !== "undefined") {
+    var boot = function () { init(api); };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+    else boot();
+  }
+  return api;
+});
+</script>
+</body>
+</html>

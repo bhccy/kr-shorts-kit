@@ -598,3 +598,111 @@ def test_python_m_package_runs(capsys=None):
     )
     assert proc.returncode == 0
     assert __version__ in proc.stdout
+
+
+def test_build_failure_cleans_up_the_temp_folder(tmp_path, capsys, monkeypatch):
+    script = write_script(tmp_path)
+    work = tmp_path / "kr-shorts-work"
+    monkeypatch.setattr(cli.tempfile, "mkdtemp", lambda prefix=None: str(work))
+    audio = tmp_path / "empty_vo"
+    audio.mkdir()
+    code = cli.main(["build", str(script), "--audio-dir", str(audio)])
+    assert code == 2
+    assert not work.exists()
+    capsys.readouterr()
+
+
+def test_tts_failure_also_cleans_up_the_temp_folder(tmp_path, capsys, monkeypatch):
+    script = write_script(tmp_path)
+    (tmp_path / "images").mkdir()
+    for name in ("01.jpg", "02.jpg"):
+        (tmp_path / "images" / name).write_bytes(b"\xff\xd8\xff\xd9")
+    work = tmp_path / "kr-shorts-work"
+    monkeypatch.setattr(cli.tempfile, "mkdtemp", lambda prefix=None: str(work))
+
+    def boom(*args, **kwargs):
+        raise cli.TTSError("no network")
+
+    monkeypatch.setattr(cli, "synthesize", boom)
+    code = cli.main(["build", str(script)])
+    assert code == 3
+    assert not work.exists()
+    capsys.readouterr()
+
+
+def test_report_help_lists_options(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["report", "--help"])
+    assert excinfo.value.code == 0
+    out = capsys.readouterr().out
+    for option in ("--output", "--title", "--audio-dir", "--caption-width", "--strict", "--json"):
+        assert option in out
+
+
+def test_report_writes_default_html(tmp_path, monkeypatch, capsys):
+    script = write_script(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    code = cli.main(["report", str(script), "--no-files"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "report: output/report.html" in out
+    assert "0 error(s), 0 warning(s)" in out
+    written = tmp_path / "output" / "report.html"
+    assert written.exists()
+    body = written.read_text(encoding="utf-8")
+    assert body.startswith("<!DOCTYPE html>") and "kr-shorts report" in body
+
+
+def test_report_exit_codes_and_strict(tmp_path, capsys):
+    scenes = [dict(SCENES[0], id="01"), dict(SCENES[1], id="01")]
+    broken = write_script(tmp_path, scenes=scenes)
+    assert cli.main(["report", str(broken), "--no-files", "-o", str(tmp_path / "broken.html")]) == 1
+    capsys.readouterr()
+    assert (tmp_path / "broken.html").exists()
+
+    warns = write_script(tmp_path, scenes=[dict(SCENES[0], text="혜택 🔥"), SCENES[1]])
+    out = tmp_path / "warn.html"
+    assert cli.main(["report", str(warns), "--no-files", "-o", str(out)]) == 0
+    assert "1 warning(s)" in capsys.readouterr().out
+    assert cli.main(["report", str(warns), "--no-files", "-o", str(out), "--strict"]) == 1
+    capsys.readouterr()
+
+
+def test_report_json_summary_custom_output_and_title(tmp_path, capsys):
+    script = write_script(tmp_path)
+    target = tmp_path / "custom"
+    code = cli.main(
+        ["report", str(script), "--no-files", "-o", str(target), "--title", "내 점검표", "--json"]
+    )
+    assert code == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["path"] == str(target.with_suffix(".html"))
+    assert data["scene_count"] == 2 and data["cue_count"] == 2
+    assert data["errors"] == 0 and data["warnings"] == 0
+    assert "overlay_overflows" in data and "estimated_duration" in data
+    assert "<h1>내 점검표</h1>" in target.with_suffix(".html").read_text(encoding="utf-8")
+
+
+def test_report_folder_output_and_bad_arguments(tmp_path, capsys):
+    script = write_script(tmp_path)
+    folder = tmp_path / "rep"
+    folder.mkdir()
+    assert cli.main(["report", str(script), "--no-files", "-o", str(folder)]) == 0
+    assert (folder / "report.html").exists()
+    capsys.readouterr()
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    assert cli.main(["report", str(bad)]) == 2
+    assert cli.main(["report", str(script), "--no-files", "--caption-width", "0"]) == 2
+    capsys.readouterr()
+
+
+def test_report_with_files_reports_missing_image(tmp_path, capsys):
+    script = write_script(tmp_path)
+    out = tmp_path / "rep.html"
+    code = cli.main(["report", str(script), "-o", str(out)])
+    assert code == 1
+    body = out.read_text(encoding="utf-8")
+    assert "missing-image" in body
+    capsys.readouterr()

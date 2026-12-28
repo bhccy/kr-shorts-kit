@@ -389,6 +389,28 @@ def test_truncated_narration_warns_even_when_subtitle_is_hidden(tmp_path, make_t
     assert codes(lint_script(script, audio_dir=audio)) == ["narration-truncated"]
 
 
+def test_truncation_check_uses_the_clamped_minimum_duration(tmp_path, make_tone):
+    # duration 0.3s is clamped to 0.6s when rendered, so a 0.5s narration fits
+    # and must not be reported as cut (it used to warn "0.20s cut off").
+    write_images(tmp_path)
+    audio = _audio_dir(tmp_path, make_tone, **{"01": 0.5, "02": 1.0})
+    script = write_script(tmp_path, [_scene(1, duration=0.3), _scene(2, duration=2.0)])
+    report = lint_script(script, audio_dir=audio)
+    assert codes(report) == ["clamped-duration"]
+    assert report.estimated_duration == pytest.approx(0.6 + 2.0)
+
+
+def test_truncation_cut_is_measured_from_the_rendered_minimum(tmp_path, make_tone):
+    write_images(tmp_path)
+    audio = _audio_dir(tmp_path, make_tone, **{"01": 0.8, "02": 1.0})
+    script = write_script(tmp_path, [_scene(1, duration=0.3), _scene(2, duration=2.0)])
+    report = lint_script(script, audio_dir=audio)
+    truncated = [issue for issue in report.warnings if issue.code == "narration-truncated"]
+    assert len(truncated) == 1
+    assert "duration is 0.3s" in truncated[0].message
+    assert "0.20s of speech is cut off" in truncated[0].message
+
+
 def test_utf8_bom_script_is_linted(tmp_path):
     write_images(tmp_path)
     data = {"title": "테스트 영상", "scenes": [_scene(1, text="오늘의 혜택 🔥"), _scene(2)]}

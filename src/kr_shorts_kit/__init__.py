@@ -9,6 +9,7 @@ The package is split into small modules that can be used on their own:
 * :mod:`kr_shorts_kit.render` — per-clip fade in/out, concat, BGM mixing.
 * :mod:`kr_shorts_kit.captions` — SRT / WebVTT export on the same timeline.
 * :mod:`kr_shorts_kit.lint` — preflight check for ``script.json``.
+* :mod:`kr_shorts_kit.report` — single-file HTML preflight report.
 * :mod:`kr_shorts_kit.preview` — still-frame previews with Pillow only.
 * :mod:`kr_shorts_kit.cli` — the ``kr-shorts`` command line.
 
@@ -32,11 +33,15 @@ Quick start::
     from kr_shorts_kit import render_preview
 
     frame = render_preview(script.scenes[0], ratio=script.ratio)  # PIL image
+
+    from kr_shorts_kit import collect_report, write_report_html
+
+    write_report_html(collect_report("script.json"), "output/report.html")
 """
 
 from __future__ import annotations
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 from .captions import (  # noqa: E402
     CaptionScene,
@@ -54,6 +59,13 @@ from .preview import (  # noqa: E402
     fit_image,
     render_preview,
     save_preview,
+)
+from .report import (  # noqa: E402
+    collect_report,
+    overlay_layout,
+    render_report_html,
+    safe_guides,
+    write_report_html,
 )
 from .script import Scene, Script, ScriptError, find_narration, load_script  # noqa: E402
 from .subtitle import (  # noqa: E402
@@ -82,14 +94,18 @@ __all__ = [
     "ScriptError",
     "build_cues",
     "build_video",
+    "collect_report",
     "find_narration",
     "fit_image",
     "lint_script",
     "load_script",
     "normalize_sentence_audio",
+    "overlay_layout",
     "render_overlay",
     "render_preview",
+    "render_report_html",
     "resolve_caption_output",
+    "safe_guides",
     "save_overlay",
     "save_preview",
     "scene_duration",
@@ -99,4 +115,5 @@ __all__ = [
     "to_webvtt",
     "wrap_korean_lines",
     "write_captions",
+    "write_report_html",
 ]
