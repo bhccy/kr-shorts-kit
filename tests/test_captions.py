@@ -15,6 +15,7 @@ from kr_shorts_kit.captions import (
     CaptionScene,
     build_cues,
     detect_cue_format,
+    escape_vtt_text,
     format_timestamp,
     to_srt,
     to_webvtt,
@@ -131,6 +132,28 @@ class TestBuildCues:
     def test_no_scenes_gives_no_cues(self):
         assert build_cues([]) == []
 
+    def test_blank_paragraph_never_leaves_an_empty_line_in_a_cue(self):
+        # A blank line ends a caption block in SRT/VTT, so the paragraph break
+        # a script may carry must be folded away.
+        scene = CaptionScene("첫 줄\n\n둘째 줄", duration=2.0)
+        assert build_cues([scene])[0].text == "첫 줄\n둘째 줄"
+        wrapped = build_cues([scene], wrap=4)[0].text
+        assert "" not in wrapped.split("\n")
+        assert "".join(wrapped.split()) == "첫줄둘째줄"
+
+    def test_script_paragraph_break_writes_one_srt_block(self):
+        cues = build_cues([CaptionScene("첫 문단\n\n둘째 문단", duration=2.5)])
+        body = to_srt(cues)
+        assert body.count(" --> ") == 1
+        assert body.endswith("첫 문단\n둘째 문단\n")
+
+    def test_script_paragraph_break_with_wrap_writes_one_vtt_block(self):
+        cues = build_cues([CaptionScene("첫 문단\n\n둘째 문단입니다", duration=2.5)], wrap=4)
+        body = to_webvtt(cues)
+        assert body.count(" --> ") == 1
+        lines = body[len("WEBVTT\n\n"):].rstrip("\n").split("\n")[1:]
+        assert lines and all(line.strip() for line in lines)
+
 
 class TestSerialisation:
     def test_srt_layout(self):
@@ -159,6 +182,62 @@ class TestSerialisation:
         assert detect_cue_format("a.VTT") == "vtt"
         assert detect_cue_format("a.webvtt") == "vtt"
         assert detect_cue_format("a.txt") is None
+
+
+class TestWebVttEscaping:
+    def test_escape_vtt_text_escapes_markup_characters(self):
+        assert escape_vtt_text("3<5 & A-->B") == "3&lt;5 &amp; A--&gt;B"
+        assert escape_vtt_text("<i>italic</i>") == "&lt;i&gt;italic&lt;/i&gt;"
+        assert escape_vtt_text("평범한 한글 자막") == "평범한 한글 자막"
+        assert escape_vtt_text("A&B<C>D") == "A&amp;B&lt;C&gt;D"
+
+    def test_escape_vtt_text_does_not_double_escape(self):
+        # '&' is replaced first, so the '&' of '&lt;' stays part of the entity.
+        assert escape_vtt_text("&lt;tag&gt;") == "&amp;lt;tag&amp;gt;"
+
+    def test_escape_vtt_text_keeps_newlines(self):
+        assert escape_vtt_text("첫 줄 <x>\n둘째 & 줄") == "첫 줄 &lt;x&gt;\n둘째 &amp; 줄"
+
+    def test_escape_vtt_text_is_exported_from_the_package(self):
+        import kr_shorts_kit
+
+        assert kr_shorts_kit.escape_vtt_text is escape_vtt_text
+        assert "escape_vtt_text" in kr_shorts_kit.__all__
+
+    def test_webvtt_escapes_cue_payload_but_srt_keeps_it_literal(self):
+        cues = [Cue(1, 0.0, 1.5, "3<5 & A-->B")]
+        vtt = to_webvtt(cues)
+        assert "3&lt;5 &amp; A--&gt;B" in vtt
+        assert "3<5 & A-->B" not in vtt
+        assert vtt.count(" --> ") == 1
+        srt = to_srt(cues)
+        assert "3<5 & A-->B" in srt
+
+    def test_webvtt_escapes_every_line_of_a_wrapped_cue(self):
+        cues = [Cue(1, 0.0, 2.0, "A&B 줄\n<둘째> 줄")]
+        block = to_webvtt(cues)[len("WEBVTT\n\n"):]
+        assert "A&amp;B 줄" in block
+        assert "&lt;둘째&gt; 줄" in block
+
+    def test_webvtt_still_escapes_after_a_script_round_trip(self, tmp_path):
+        # The loader strips emoji but keeps ASCII '<', '>' and '&', so they can
+        # reach the caption writer straight from script.json.
+        script = tmp_path / "s.json"
+        script.write_text(
+            json.dumps(
+                {
+                    "title": "기호 테스트",
+                    "scenes": [
+                        {"id": "01", "text": "3<5면 A&B로 표시!", "image": "a.jpg", "duration": 1.0}
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        loaded = load_script(script)
+        body = to_webvtt(build_cues(loaded.scenes, tail_pad=loaded.tail_pad))
+        assert "3&lt;5면 A&amp;B로 표시!" in body
 
 
 class TestWriteCaptions:
@@ -381,3 +460,130 @@ class TestSubtitlesCommand:
             main(["--help"])
         assert excinfo.value.code == 0
         assert "subtitles" in capsys.readouterr().out
+
+    def test_existing_folder_output_writes_title_inside_it(self, tmp_path, capsys):
+        script = write_script(tmp_path)
+        folder = tmp_path / "caps"
+        folder.mkdir()
+        assert main(["subtitles", str(script), "-o", str(folder), "-q"]) == 0
+        written = folder / "자막_테스트.srt"
+        assert written.exists()
+        assert not (tmp_path / "caps.srt").exists()
+        assert capsys.readouterr().out.strip() == str(written)
+
+    def test_trailing_slash_makes_a_folder_even_before_it_exists(self, tmp_path, capsys):
+        script = write_script(tmp_path)
+        target = str(tmp_path / "newcaps") + "/"
+        assert main(["subtitles", str(script), "-o", target, "--format", "vtt", "-q"]) == 0
+        written = tmp_path / "newcaps" / "자막_테스트.vtt"
+        assert written.exists()
+        assert written.read_text(encoding="utf-8").startswith("WEBVTT")
+        assert capsys.readouterr().out.strip() == str(written)
+
+    def test_folder_output_with_format_flag_uses_the_format_suffix(self, tmp_path, capsys):
+        script = write_script(tmp_path)
+        folder = tmp_path / "caps"
+        folder.mkdir()
+        assert main(["subtitles", str(script), "-o", str(folder), "--format", "vtt", "-q"]) == 0
+        assert (folder / "자막_테스트.vtt").exists()
+        assert not (folder / "자막_테스트.srt").exists()
+        capsys.readouterr()
+
+    def test_suffixless_file_path_still_gets_the_format_appended(self, tmp_path, capsys):
+        script = write_script(tmp_path)
+        target = tmp_path / "out"
+        assert main(["subtitles", str(script), "-o", str(target), "-q"]) == 0
+        assert (tmp_path / "out.srt").exists()
+        capsys.readouterr()
+
+    def test_json_prints_path_cues_and_totals(self, tmp_path, capsys):
+        script = write_script(tmp_path)
+        out = tmp_path / "cap.srt"
+        assert main(["subtitles", str(script), "-o", str(out), "--json"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["path"] == str(out)
+        assert payload["format"] == "srt"
+        assert payload["title"] == "자막 테스트"
+        assert payload["cue_count"] == 2
+        # The hidden third scene keeps its 1.0 s, so the cues end at 3.5 s.
+        assert payload["duration"] == 3.5
+        assert payload["wrap"] is None
+        assert payload["include_hidden"] is False
+        assert payload["cues"] == [
+            {"index": 1, "start": 0.0, "end": 2.0, "text": "첫 번째 자막입니다."},
+            {"index": 2, "start": 2.0, "end": 3.5, "text": "두 번째 자막입니다."},
+        ]
+        assert payload["guessed"] == []
+        assert payload["missing_audio"] == []
+
+    def test_json_reports_guessed_scenes_without_a_duration(self, tmp_path, capsys):
+        script = write_script(tmp_path, data=AUDIO_SCRIPT)
+        out = tmp_path / "cap.srt"
+        assert main(["subtitles", str(script), "-o", str(out), "--json"]) == 0
+        captured = capsys.readouterr()
+        payload = json.loads(captured.out)
+        assert payload["guessed"] == ["01", "02"]
+        assert payload["duration"] == 6.0
+        assert captured.err == ""
+
+    def test_json_with_audio_dir_lists_missing_narration(self, tmp_path, capsys, make_tone):
+        script = write_script(tmp_path, data=AUDIO_SCRIPT)
+        audio_dir = tmp_path / "vo"
+        audio_dir.mkdir()
+        make_tone(audio_dir / "01.wav", seconds=1.0)
+        out = tmp_path / "cap.vtt"
+        assert main(
+            ["subtitles", str(script), "-o", str(out), "--audio-dir", str(audio_dir), "--json"]
+        ) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["format"] == "vtt"
+        assert payload["missing_audio"] == ["02"]
+        assert payload["guessed"] == ["02"]
+        assert payload["cues"][0]["end"] == pytest.approx(1.35, abs=0.1)
+        assert out.read_text(encoding="utf-8").startswith("WEBVTT")
+
+    def test_json_reflects_wrap_and_hidden_flags(self, tmp_path, capsys):
+        script = write_script(tmp_path)
+        out = tmp_path / "cap.srt"
+        assert main(
+            ["subtitles", str(script), "-o", str(out), "--wrap", "6", "--include-hidden", "--json"]
+        ) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["wrap"] == 6
+        assert payload["include_hidden"] is True
+        assert payload["cue_count"] == 3
+        assert payload["duration"] == 4.5
+        assert all("\n" in cue["text"] or len(cue["text"]) <= 8 for cue in payload["cues"])
+
+    def test_json_quiet_still_prints_json(self, tmp_path, capsys):
+        script = write_script(tmp_path)
+        out = tmp_path / "cap.srt"
+        assert main(["subtitles", str(script), "-o", str(out), "--json", "-q"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["cue_count"] == 2
+
+    def test_help_lists_json_option(self, capsys):
+        with pytest.raises(SystemExit):
+            main(["subtitles", "--help"])
+        assert "--json" in capsys.readouterr().out
+
+    def test_vtt_file_escapes_special_characters_end_to_end(self, tmp_path, capsys):
+        script = write_script(
+            tmp_path,
+            data={
+                "title": "기호",
+                "scenes": [
+                    {"id": "01", "text": "3<5 & A-->B", "image": "a.jpg", "duration": 1.0}
+                ],
+            },
+        )
+        out = tmp_path / "cap.vtt"
+        assert main(["subtitles", str(script), "-o", str(out), "-q"]) == 0
+        body = out.read_text(encoding="utf-8")
+        assert "3&lt;5 &amp; A--&gt;B" in body
+        assert "3<5" not in body
+        # SRT keeps the characters literal.
+        srt = tmp_path / "cap.srt"
+        assert main(["subtitles", str(script), "-o", str(srt), "-q"]) == 0
+        assert "3<5 & A-->B" in srt.read_text(encoding="utf-8")
+        capsys.readouterr()

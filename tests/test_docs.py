@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from kr_shorts_kit import __version__, collect_report
+from kr_shorts_kit import __version__, build_cues, collect_report, load_script, to_srt, to_webvtt
+from kr_shorts_kit.captions import CUE_FORMATS
 from kr_shorts_kit.lint import (
     DEFAULT_CAPTION_WIDTH,
     DEFAULT_MAX_CAPTION_LINES,
@@ -114,6 +115,14 @@ class TestDemoFile:
             'id="max-lines"',
             'id="toggle-guides"',
             'id="ksk-data"',
+            'id="caption-export"',
+            'id="caption-out"',
+            'id="caption-meta"',
+            'id="wrap-cues"',
+            'id="cap-srt"',
+            'id="cap-vtt"',
+            'id="cap-copy"',
+            'id="cap-download"',
             "오프라인 데모",
             "외부 요청 0건",
             "프로필 그리드 3:4",
@@ -130,6 +139,12 @@ class TestDemoFile:
             "function getCloseMatches",
             "function validateScript",
             "function buildReport",
+            "function escapeVttText",
+            "function formatTimestamp",
+            "function buildCues",
+            "function toSrt",
+            "function toWebVtt",
+            "function buildCaptions",
         ):
             assert fn in script, fn
 
@@ -181,6 +196,7 @@ class TestDemoDataMatchesPython:
         assert const["defaultSceneDuration"] == DEFAULT_SCENE_DURATION
         assert const["defaultCaptionWidth"] == DEFAULT_CAPTION_WIDTH
         assert const["defaultMaxCaptionLines"] == DEFAULT_MAX_CAPTION_LINES
+        assert const["cueFormats"] == list(CUE_FORMATS)
         assert const["overlay"] == {r: overlay_layout(r) for r in RATIO_SIZES}
         assert const["guides"] == {r: safe_guides(r) for r in RATIO_SIZES}
         assert const["gridRatio"] == list(GRID_RATIO)
@@ -203,6 +219,11 @@ class TestDemoDataMatchesPython:
             return
         report = lint_script(script, check_files=False)
         data = collect_report(script, check_files=False)
+        loaded = load_script(script)
+        cues = build_cues(loaded.scenes, tail_pad=loaded.tail_pad)
+        report_script_slug = loaded.slug
+        expected_srt = to_srt(cues)
+        expected_vtt = to_webvtt(cues)
         assert expect["ok"] == report.ok
         assert expect["errors"] == len(report.errors)
         assert expect["warnings"] == len(report.warnings)
@@ -214,6 +235,9 @@ class TestDemoDataMatchesPython:
         assert expect["overlayLineCounts"] == [len(s["overlay_lines"]) for s in data["scenes"]]
         assert expect["captionLineCounts"] == [len(s["caption_lines"]) for s in data["scenes"]]
         assert expect["positions"] == [s["position"] for s in data["scenes"]]
+        assert expect["captionSlug"] == report_script_slug
+        assert expect["srt"] == expected_srt
+        assert expect["vtt"] == expected_vtt
 
 
 class TestPreviewAndBadges:
@@ -264,11 +288,11 @@ class TestPreviewAndBadges:
 
         changelog = CHANGELOG.read_text(encoding="utf-8")
         assert f"## [{__version__}]" in changelog or f"## {__version__}" in changelog
-        assert "0.6.0" in changelog
+        assert "0.7.0" in changelog
 
     def test_pyproject_and_package_versions_agree(self):
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         match = re.search(r'^version = "([^"]+)"', pyproject, re.MULTILINE)
-        assert match and match.group(1) == __version__ == "0.7.0"
+        assert match and match.group(1) == __version__ == "0.8.0"
         const = demo_data()["constants"]
         assert const["version"] == __version__

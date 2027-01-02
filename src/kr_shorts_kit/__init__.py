@@ -41,12 +41,13 @@ Quick start::
 
 from __future__ import annotations
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 from .captions import (  # noqa: E402
     CaptionScene,
     Cue,
     build_cues,
+    escape_vtt_text,
     resolve_caption_output,
     to_srt,
     to_webvtt,
@@ -95,6 +96,7 @@ __all__ = [
     "build_cues",
     "build_video",
     "collect_report",
+    "escape_vtt_text",
     "find_narration",
     "fit_image",
     "lint_script",

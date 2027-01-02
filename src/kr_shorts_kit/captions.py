@@ -17,6 +17,11 @@ as long as its clip:
 Cues therefore line up with the finished video without a second pass over the
 media, which is what makes a burned subtitle and an uploaded caption agree.
 
+WebVTT parses ``<...>`` as markup and ``&...;`` as a character reference, so a
+literal ``3<5``, ``A&B`` or ``-->`` in a caption is escaped as ``3&lt;5``,
+``A&amp;B`` and ``--&gt;`` when written as ``.vtt`` (:func:`escape_vtt_text`).
+SubRip files keep the characters as written.
+
 Example::
 
     from kr_shorts_kit import build_cues, write_captions, load_script
@@ -44,6 +49,7 @@ __all__ = [
     "DEFAULT_MIN_CUE",
     "Cue",
     "CaptionScene",
+    "escape_vtt_text",
     "format_timestamp",
     "build_cues",
     "to_srt",
@@ -117,13 +123,38 @@ def format_timestamp(seconds: float, *, vtt: bool = False) -> str:
     return f"{hours:02d}:{minutes:02d}:{whole:02d}{separator}{millis:03d}"
 
 
+def escape_vtt_text(text: str) -> str:
+    """Escape a WebVTT cue payload (``&``, ``<``, ``>``).
+
+    WebVTT cue text treats ``<...>`` as markup (``<v Speaker>``, ``<c>``) and
+    ``&...;`` as a character reference, so a caption that contains a literal
+    ``3<5`` or ``A&B`` has to be written ``3&lt;5`` / ``A&amp;B`` or players
+    drop the characters. Escaping ``>`` turns the timing arrow ``-->`` inside
+    a caption into ``--&gt;``, which keeps it out of the payload.
+
+    >>> escape_vtt_text("3<5 & A-->B")
+    '3&lt;5 &amp; A--&gt;B'
+    """
+    return (
+        str(text)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
 def _cue_text(text: str, wrap: Optional[int]) -> str:
-    """Normalise one cue's text and optionally wrap it for readability."""
+    """Normalise one cue's text and optionally wrap it for readability.
+
+    Blank lines are dropped in both modes: a blank line inside a cue ends the
+    caption block in SRT/VTT, so a script paragraph break (``a\n\nb``) would
+    otherwise cut the cue in half and make the rest read as a separate block.
+    """
     raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not raw:
         return ""
     if wrap:
-        return wrap_korean_lines(raw, wrap)
+        raw = wrap_korean_lines(raw, wrap)
     return "\n".join(line.strip() for line in raw.split("\n") if line.strip())
 
 
@@ -184,14 +215,18 @@ def to_srt(cues: Sequence[Cue]) -> str:
 
 
 def to_webvtt(cues: Sequence[Cue]) -> str:
-    """Serialise cues as WebVTT (``.vtt``) with the required ``WEBVTT`` header."""
+    """Serialise cues as WebVTT (``.vtt``) with the required ``WEBVTT`` header.
+
+    Cue text is escaped with :func:`escape_vtt_text` so ``<``, ``>`` and ``&``
+    are shown as written instead of being read as WebVTT markup.
+    """
     blocks: list[str] = []
     for cue in cues:
         if not cue.text.strip():
             continue
         blocks.append(
             f"{format_timestamp(cue.start, vtt=True)} --> "
-            f"{format_timestamp(cue.end, vtt=True)}\n{cue.text}\n"
+            f"{format_timestamp(cue.end, vtt=True)}\n{escape_vtt_text(cue.text)}\n"
         )
     return "WEBVTT\n\n" + "\n".join(blocks)
 

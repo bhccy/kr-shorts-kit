@@ -3,6 +3,45 @@
 All notable changes to `kr-shorts-kit` are recorded here. Versions follow the
 `0.x` line in `pyproject.toml` and `kr_shorts_kit.__version__`.
 
+## [0.8.0] — 2027-01-02
+
+### Added
+
+- `kr-shorts subtitles --json` — prints the written file, format, cue list
+  (`index`, `start`, `end`, `text`), total duration and the `wrap` /
+  `include_hidden` / `guessed` / `missing_audio` fields as JSON for scripts and
+  pipelines (`-q` does not suppress it).
+- `kr-shorts subtitles -o FOLDER/` — an existing folder, or a path ending in
+  `/`, now gets `<folder>/<title>.<format>` (the same rule as `build
+  --captions`) instead of writing `<folder>.srt` next to it. A suffixless name
+  that is not an existing folder still becomes `<name>.srt`.
+- Browser demo `docs/index.html`: in-browser SRT/VTT caption export for the
+  pasted script — SRT/VTT preview, optional wrapping at the caption width,
+  copy (clipboard with an `execCommand` fallback) and download
+  (`<title>.srt` / `<title>.vtt`) on the same timeline as `kr-shorts
+  subtitles` (scene `duration`, 0.6 s minimum clamp, 3 s default). The page
+  JavaScript `buildCues` / `toSrt` / `toWebVtt` mirror Python and
+  `tests/test_docs.py` pins each example's Python SRT/VTT.
+- `escape_vtt_text()` exported from `kr_shorts_kit`.
+
+### Fixed
+
+- WebVTT cue text is escaped (`&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;`), so
+  a caption such as `3<5 & A-->B` shows as written instead of being parsed as
+  WebVTT markup or a character reference (`-->` becomes `--&gt;`). SRT keeps
+  the characters literal.
+- A script text with a blank paragraph (`"첫 줄\n\n둘째 줄"`) no longer puts a
+  blank line inside a cue when `--wrap` is used. A blank line ends a caption
+  block in SRT/VTT, so one cue was split in two; blank lines are now dropped
+  in wrapped and unwrapped cues alike.
+
+### Changed
+
+- `README.md`: caption export section (folder output, `--json`, WebVTT
+  escaping), browser demo section (caption export), version 0.8.0 and test
+  count; `docs/index.html` rebuilt with the caption panel and `docs/preview.png`
+  redrawn; `tests/test_captions.py` and `tests/test_docs.py` extended.
+
 ## [0.7.0] — 2026-12-28
 
 ### Added

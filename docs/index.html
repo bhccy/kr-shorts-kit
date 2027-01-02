@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>kr-shorts-kit — 쇼츠 대본 사전 점검 데모</title>
+<title>kr-shorts-kit — 쇼츠 대본 사전 점검 · 자막 내보내기 데모</title>
 <style>
 :root {
   color-scheme: dark;
@@ -112,6 +112,16 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
 .line-list li { display: inline-block; border: 1px solid var(--line); border-radius: 7px; padding: 1px 7px; margin: 2px 4px 2px 0; font-size: 11.5px; color: var(--muted); }
 .line-list li.over { border-color: rgba(255, 200, 87, .6); color: var(--warn); }
 .muted { color: var(--muted); }
+.ce { border: 1px solid var(--line); background: var(--panel-2); border-radius: 13px; padding: 12px 14px; margin: 12px 0; }
+.ce-head { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.ce-head h2 { margin: 0 6px 0 0; font-size: 14px; color: var(--text); }
+.ce-head .seg { border: 1px solid var(--line); background: #101a2e; color: var(--text); border-radius: 8px; padding: 3px 10px; font-size: 12.5px; }
+.ce-head .seg.on { border-color: var(--accent); background: rgba(110, 168, 255, .18); color: #fff; font-weight: 700; }
+.ce-head label { font-size: 12px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+.ce-head .sep { width: 1px; height: 18px; background: var(--line); display: inline-block; }
+.ce-meta { font-size: 12px; color: var(--muted); margin: 8px 0 6px; }
+.ce-meta .flash { color: var(--ok); font-weight: 700; }
+pre.ce-out { margin: 0; max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: #0d1526; color: #dbe6fa; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 .foot { margin-top: 22px; font-size: 12px; color: var(--muted); }
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; }
@@ -126,13 +136,13 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
   <header class="topbar">
     <div>
       <div class="kicker">kr-shorts-kit · 오프라인 데모</div>
-      <h1>쇼츠 대본 사전 점검 — lint + 자막 안전 영역 미리보기</h1>
-      <p class="lead">대본 JSON을 붙여 넣거나 예시를 고르면 브라우저 안에서 바로 점검합니다. 이 파일 하나만 있으면 설치·로그인·인터넷 없이 동작하고 외부로 요청을 보내지 않습니다.</p>
+      <h1>쇼츠 대본 사전 점검 — lint · 안전 영역 · SRT/VTT 내보내기</h1>
+      <p class="lead">대본 JSON을 붙여 넣으면 브라우저 안에서 점검하고, 같은 대본의 SRT/VTT 자막 파일까지 바로 복사·다운로드합니다. 이 파일 하나만 있으면 설치·로그인·인터넷 없이 동작하고 외부로 요청을 보내지 않습니다.</p>
     </div>
     <div class="chips">
       <span class="chip">단일 HTML 파일</span>
       <span class="chip">외부 요청 0건</span>
-      <span class="chip">kr-shorts-kit 0.7.0</span>
+      <span class="chip">kr-shorts-kit 0.8.0</span>
     </div>
   </header>
 
@@ -159,7 +169,7 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
         <button type="button" class="seg on" id="toggle-guides" aria-pressed="true">안전 영역</button>
       </div>
       <button type="button" class="primary" id="run-btn">점검하기 (Ctrl+Enter)</button>
-      <p class="hint">이 데모는 파일 존재 확인과 내레이션 길이 측정(ffmpeg)을 하지 않습니다 — <code>kr-shorts lint --no-files</code>와 같은 대본 점검입니다. 전체 점검과 점검 리포트는 <code>kr-shorts lint</code>·<code>kr-shorts report</code>가 합니다.</p>
+      <p class="hint">이 데모는 파일 존재 확인과 내레이션 길이 측정(ffmpeg)을 하지 않습니다 — <code>kr-shorts lint --no-files</code>·<code>kr-shorts subtitles</code>와 같은 규칙입니다. 자막 파일은 장면 <code>duration</code> 기준으로 만들어지며, 전체 점검과 점검 리포트는 <code>kr-shorts lint</code>·<code>kr-shorts report</code>가 합니다.</p>
     </section>
 
     <section class="panel" aria-label="점검 결과">
@@ -167,14 +177,28 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
       <div id="status" class="status">불러오는 중…</div>
       <div id="stats" class="stats"></div>
       <div id="issues"></div>
+      <div class="ce" id="caption-export">
+        <div class="ce-head">
+          <h2>자막 파일 (SRT · VTT)</h2>
+          <label><input type="checkbox" id="wrap-cues"> 자막 폭으로 줄바꿈</label>
+          <span class="sep"></span>
+          <button type="button" class="seg on" id="cap-srt" data-fmt="srt">SRT</button>
+          <button type="button" class="seg" id="cap-vtt" data-fmt="vtt">VTT</button>
+          <span class="sep"></span>
+          <button type="button" class="seg" id="cap-copy">복사</button>
+          <button type="button" class="seg" id="cap-download">다운로드</button>
+        </div>
+        <div class="ce-meta" id="caption-meta">대본을 점검하면 여기에 자막 파일이 만들어집니다.</div>
+        <pre class="ce-out" id="caption-out" aria-label="자막 파일 미리보기"></pre>
+      </div>
       <div id="scenes" class="scenes"></div>
     </section>
   </div>
 
-  <p class="foot">kr-shorts-kit 0.7.0 오프라인 데모 · 규칙은 <span class="sid">src/kr_shorts_kit/lint.py</span>·<span class="sid">subtitle.py</span>·<span class="sid">report.py</span>와 같은 값을 씁니다(자막 줄바꿈·이모지 필터·오타 키 제안까지 동일).</p>
+  <p class="foot">kr-shorts-kit 0.8.0 오프라인 데모 · 규칙은 <span class="sid">src/kr_shorts_kit/lint.py</span>·<span class="sid">subtitle.py</span>·<span class="sid">report.py</span>·<span class="sid">captions.py</span>와 같은 값을 씁니다(자막 줄바꿈·이모지 필터·오타 키 제안·SRT/VTT 타임코드까지 동일).</p>
 </div>
 
-<script id="ksk-data" type="application/json">{"constants":{"version":"0.7.0","ratioSizes":{"9:16":[1080,1920],"4:5":[1080,1350]},"subtitlePositions":["top","center","bottom"],"topLevelKeys":["title","ratio","voice","rate","bgm","bgm_volume","fps","fade","tail_pad","subtitle_position","scenes"],"sceneKeys":["id","text","image","duration","badge","subtitle","subtitle_position","narration","overlay"],"defaults":{"ratio":"9:16","voice":"ko-KR-SunHiNeural","rate":"-7%","bgmVolume":0.13,"fps":30,"fade":0.4,"tailPad":0.35,"subtitlePosition":"bottom"},"ratePattern":"^[+-]\\d+%$","voicePattern":"^(?:[a-z]{2,}-[A-Z]{2,}-.+Neural|Microsoft Server Speech Text to Speech Voice \\(.+,.+\\))$","allowedSymbols":"«°±·»×÷–—‘’“”•…′″※₩←↑→↓▶◀○●★☆〈〉《》","minSceneDuration":0.6,"defaultSceneDuration":3.0,"defaultCaptionWidth":20,"defaultMaxCaptionLines":2,"overlay":{"9:16":{"ratio":"9:16","width":1080,"height":1920,"font_size":72,"margin":80,"wrap_width":12.777778},"4:5":{"ratio":"4:5","width":1080,"height":1350,"font_size":64,"margin":64,"wrap_width":14.875}},"guides":{"9:16":{"top":0.1,"bottom":0.25,"grid":{"left":0.0,"top":0.125,"width":1.0,"height":0.75}},"4:5":{"top":0.06,"bottom":0.12,"grid":{"left":0.03125,"top":0.0,"width":0.9375,"height":1.0}}},"gridRatio":[3,4],"badgeFontRatio":0.52,"badgeMinFontRatio":0.3},"cases":[{"id":"clean","label":"정상 대본","script":{"title":"주말 산책 코스 3곳","ratio":"9:16","voice":"ko-KR-SunHiNeural","rate":"-7%","scenes":[{"id":"01","text":"주말에 걸을 만한 산책 코스, 세 곳을 골랐습니다.","badge":"주말 산책","image":"images/01.jpg","duration":3.4},{"id":"02","text":"첫 번째는 물길을 따라 이어지는 완만한 길입니다.","badge":"1. 물길 코스","image":"images/02.jpg","duration":3.8},{"id":"03","text":"저장해 두고 주말에 하나씩 걸어 보세요.","badge":"저장 필수","image":"images/03.jpg","duration":2.8}]},"expect":{"ok":true,"errors":0,"warnings":0,"sceneCount":3,"cueCount":3,"estimatedDuration":10.0,"overlayOverflows":0,"overlayLineCounts":[2,2,2],"captionLineCounts":[2,2,1],"positions":["bottom","bottom","bottom"],"issues":[]}},{"id":"problems","label":"문제 대본","script":{"title":"12월 혜택 정리","titel":"오타 낸 제목 키","ratio":"9:16","scenes":[{"id":"01","text":"오늘의 혜택 🔥 딱 3가지!","durtion":3.0,"image":"images/01.jpg","duration":0.3},{"id":"01","text":"두 번째 장면인데 아이디가 겹칩니다.","image":"images/02.jpg"},{"id":"03","text":"주말에 걸을 만한 우리 동네 산책 코스 세 곳을 골라 봤습니다. 첫 번째는 물길을 따라 이어지는 완만한 길이고, 두 번째는 나무 그늘이 많은 숲길입니다.","image":"images/03.jpg","duration":4.0}]},"expect":{"ok":false,"errors":1,"warnings":5,"sceneCount":3,"cueCount":3,"estimatedDuration":7.6,"overlayOverflows":1,"overlayLineCounts":[1,2,6],"captionLineCounts":[1,1,4],"positions":["bottom","bottom","bottom"],"issues":[{"level":"warning","code":"unknown-key","message":"unknown top-level key 'titel' (did you mean 'title'?); it is ignored","scene":null,"scene_id":""},{"level":"warning","code":"unknown-key","message":"unknown key 'durtion' (did you mean 'duration'?); it is ignored","scene":1,"scene_id":"01"},{"level":"warning","code":"unsupported-chars","message":"text loses 1 character a Korean font may not draw (🔥); the subtitle will read \"오늘의 혜택 딱 3가지!\"","scene":1,"scene_id":"01"},{"level":"warning","code":"clamped-duration","message":"duration 0.3s is below the 0.6s minimum; it will render as 0.6s","scene":1,"scene_id":"01"},{"level":"error","code":"duplicate-id","message":"id '01' is already used by scene 1; a scene id names its narration file, so --audio-dir would give both scenes the same voice","scene":2,"scene_id":"01"},{"level":"warning","code":"caption-overflow","message":"subtitle wraps to 4 lines at 20 characters (limit 2) and will cover the image; split the scene or shorten the text","scene":3,"scene_id":"03"}]}},{"id":"feed45","label":"4:5 피드","script":{"title":"4:5 피드 대본","ratio":"4:5","subtitle_position":"top","scenes":[{"id":"01","text":"가을에 가기 좋은 수목원 세 곳을 정리했습니다.","badge":"가을 나들이","image":"images/01.jpg","duration":3.2,"subtitle_position":"center"},{"id":"02","text":"주차장이 넓고 산책로가 평탄해서 아이와 걷기 좋습니다.","image":"images/02.jpg","duration":3.6}]},"expect":{"ok":true,"errors":0,"warnings":0,"sceneCount":2,"cueCount":2,"estimatedDuration":6.8,"overlayOverflows":0,"overlayLineCounts":[2,2],"captionLineCounts":[2,2],"positions":["center","top"],"issues":[]}},{"id":"broken","label":"구조 오류","script":{"title":"잘못된 대본","scenes":[{"id":"01","text":"자막을 숨기려고 했는데 문자열을 넣었습니다.","image":"images/01.jpg","subtitle":"false"}]},"expect":{"fatalContains":"scene 1 'subtitle' must be true or false (JSON boolean), not 'false'"}}]}</script>
+<script id="ksk-data" type="application/json">{"constants":{"version":"0.8.0","ratioSizes":{"9:16":[1080,1920],"4:5":[1080,1350]},"subtitlePositions":["top","center","bottom"],"topLevelKeys":["title","ratio","voice","rate","bgm","bgm_volume","fps","fade","tail_pad","subtitle_position","scenes"],"sceneKeys":["id","text","image","duration","badge","subtitle","subtitle_position","narration","overlay"],"defaults":{"ratio":"9:16","voice":"ko-KR-SunHiNeural","rate":"-7%","bgmVolume":0.13,"fps":30,"fade":0.4,"tailPad":0.35,"subtitlePosition":"bottom"},"ratePattern":"^[+-]\\d+%$","voicePattern":"^(?:[a-z]{2,}-[A-Z]{2,}-.+Neural|Microsoft Server Speech Text to Speech Voice \\(.+,.+\\))$","allowedSymbols":"«°±·»×÷–—‘’“”•…′″※₩←↑→↓▶◀○●★☆〈〉《》","minSceneDuration":0.6,"defaultSceneDuration":3.0,"defaultCaptionWidth":20,"defaultMaxCaptionLines":2,"cueFormats":["srt","vtt"],"overlay":{"9:16":{"ratio":"9:16","width":1080,"height":1920,"font_size":72,"margin":80,"wrap_width":12.777778},"4:5":{"ratio":"4:5","width":1080,"height":1350,"font_size":64,"margin":64,"wrap_width":14.875}},"guides":{"9:16":{"top":0.1,"bottom":0.25,"grid":{"left":0.0,"top":0.125,"width":1.0,"height":0.75}},"4:5":{"top":0.06,"bottom":0.12,"grid":{"left":0.03125,"top":0.0,"width":0.9375,"height":1.0}}},"gridRatio":[3,4],"badgeFontRatio":0.52,"badgeMinFontRatio":0.3},"cases":[{"id":"clean","label":"정상 대본","script":{"title":"주말 산책 코스 3곳","ratio":"9:16","voice":"ko-KR-SunHiNeural","rate":"-7%","scenes":[{"id":"01","text":"주말에 걸을 만한 산책 코스, 세 곳을 골랐습니다.","badge":"주말 산책","image":"images/01.jpg","duration":3.4},{"id":"02","text":"첫 번째는 물길을 따라 이어지는 완만한 길입니다.","badge":"1. 물길 코스","image":"images/02.jpg","duration":3.8},{"id":"03","text":"저장해 두고 주말에 하나씩 걸어 보세요.","badge":"저장 필수","image":"images/03.jpg","duration":2.8}]},"expect":{"ok":true,"errors":0,"warnings":0,"sceneCount":3,"cueCount":3,"estimatedDuration":10.0,"overlayOverflows":0,"overlayLineCounts":[2,2,2],"captionLineCounts":[2,2,1],"positions":["bottom","bottom","bottom"],"issues":[],"captionSlug":"주말_산책_코스_3곳","srt":"1\n00:00:00,000 --> 00:00:03,400\n주말에 걸을 만한 산책 코스, 세 곳을 골랐습니다.\n\n2\n00:00:03,400 --> 00:00:07,200\n첫 번째는 물길을 따라 이어지는 완만한 길입니다.\n\n3\n00:00:07,200 --> 00:00:10,000\n저장해 두고 주말에 하나씩 걸어 보세요.\n","vtt":"WEBVTT\n\n00:00:00.000 --> 00:00:03.400\n주말에 걸을 만한 산책 코스, 세 곳을 골랐습니다.\n\n00:00:03.400 --> 00:00:07.200\n첫 번째는 물길을 따라 이어지는 완만한 길입니다.\n\n00:00:07.200 --> 00:00:10.000\n저장해 두고 주말에 하나씩 걸어 보세요.\n"}},{"id":"problems","label":"문제 대본","script":{"title":"12월 혜택 정리","titel":"오타 낸 제목 키","ratio":"9:16","scenes":[{"id":"01","text":"오늘의 혜택 🔥 딱 3가지!","durtion":3.0,"image":"images/01.jpg","duration":0.3},{"id":"01","text":"두 번째 장면인데 아이디가 겹칩니다.","image":"images/02.jpg"},{"id":"03","text":"주말에 걸을 만한 우리 동네 산책 코스 세 곳을 골라 봤습니다. 첫 번째는 물길을 따라 이어지는 완만한 길이고, 두 번째는 나무 그늘이 많은 숲길입니다.","image":"images/03.jpg","duration":4.0}]},"expect":{"ok":false,"errors":1,"warnings":5,"sceneCount":3,"cueCount":3,"estimatedDuration":7.6,"overlayOverflows":1,"overlayLineCounts":[1,2,6],"captionLineCounts":[1,1,4],"positions":["bottom","bottom","bottom"],"issues":[{"level":"warning","code":"unknown-key","message":"unknown top-level key 'titel' (did you mean 'title'?); it is ignored","scene":null,"scene_id":""},{"level":"warning","code":"unknown-key","message":"unknown key 'durtion' (did you mean 'duration'?); it is ignored","scene":1,"scene_id":"01"},{"level":"warning","code":"unsupported-chars","message":"text loses 1 character a Korean font may not draw (🔥); the subtitle will read \"오늘의 혜택 딱 3가지!\"","scene":1,"scene_id":"01"},{"level":"warning","code":"clamped-duration","message":"duration 0.3s is below the 0.6s minimum; it will render as 0.6s","scene":1,"scene_id":"01"},{"level":"error","code":"duplicate-id","message":"id '01' is already used by scene 1; a scene id names its narration file, so --audio-dir would give both scenes the same voice","scene":2,"scene_id":"01"},{"level":"warning","code":"caption-overflow","message":"subtitle wraps to 4 lines at 20 characters (limit 2) and will cover the image; split the scene or shorten the text","scene":3,"scene_id":"03"}],"captionSlug":"12월_혜택_정리","srt":"1\n00:00:00,000 --> 00:00:00,600\n오늘의 혜택 딱 3가지!\n\n2\n00:00:00,600 --> 00:00:03,600\n두 번째 장면인데 아이디가 겹칩니다.\n\n3\n00:00:03,600 --> 00:00:07,600\n주말에 걸을 만한 우리 동네 산책 코스 세 곳을 골라 봤습니다. 첫 번째는 물길을 따라 이어지는 완만한 길이고, 두 번째는 나무 그늘이 많은 숲길입니다.\n","vtt":"WEBVTT\n\n00:00:00.000 --> 00:00:00.600\n오늘의 혜택 딱 3가지!\n\n00:00:00.600 --> 00:00:03.600\n두 번째 장면인데 아이디가 겹칩니다.\n\n00:00:03.600 --> 00:00:07.600\n주말에 걸을 만한 우리 동네 산책 코스 세 곳을 골라 봤습니다. 첫 번째는 물길을 따라 이어지는 완만한 길이고, 두 번째는 나무 그늘이 많은 숲길입니다.\n"}},{"id":"feed45","label":"4:5 피드","script":{"title":"4:5 피드 대본","ratio":"4:5","subtitle_position":"top","scenes":[{"id":"01","text":"가을에 가기 좋은 수목원 세 곳을 정리했습니다.","badge":"가을 나들이","image":"images/01.jpg","duration":3.2,"subtitle_position":"center"},{"id":"02","text":"주차장이 넓고 산책로가 평탄해서 아이와 걷기 좋습니다.","image":"images/02.jpg","duration":3.6}]},"expect":{"ok":true,"errors":0,"warnings":0,"sceneCount":2,"cueCount":2,"estimatedDuration":6.8,"overlayOverflows":0,"overlayLineCounts":[2,2],"captionLineCounts":[2,2],"positions":["center","top"],"issues":[],"captionSlug":"45_피드_대본","srt":"1\n00:00:00,000 --> 00:00:03,200\n가을에 가기 좋은 수목원 세 곳을 정리했습니다.\n\n2\n00:00:03,200 --> 00:00:06,800\n주차장이 넓고 산책로가 평탄해서 아이와 걷기 좋습니다.\n","vtt":"WEBVTT\n\n00:00:00.000 --> 00:00:03.200\n가을에 가기 좋은 수목원 세 곳을 정리했습니다.\n\n00:00:03.200 --> 00:00:06.800\n주차장이 넓고 산책로가 평탄해서 아이와 걷기 좋습니다.\n"}},{"id":"broken","label":"구조 오류","script":{"title":"잘못된 대본","scenes":[{"id":"01","text":"자막을 숨기려고 했는데 문자열을 넣었습니다.","image":"images/01.jpg","subtitle":"false"}]},"expect":{"fatalContains":"scene 1 'subtitle' must be true or false (JSON boolean), not 'false'"}}]}</script>
 <script>
 (function (root, factory) {
   var api = factory();
@@ -372,6 +396,139 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
       result[result.length - 1] = last.replace(/\s+$/, "") + ellipsis;
     }
     return result.join("\n");
+  }
+
+  /* ---------- SRT / VTT captions (mirror kr_shorts_kit.captions) ---------- */
+
+  function pyRound(value) {
+    // Python round() rounds half to even; Math.round is half up.
+    var floor = Math.floor(value);
+    var diff = value - floor;
+    if (diff > 0.5) return floor + 1;
+    if (diff < 0.5) return floor;
+    return floor % 2 === 0 ? floor : floor + 1;
+  }
+
+  function roundCaptions(value) {
+    return pyRound(value * 1000) / 1000;
+  }
+
+  function escapeVttText(text) {
+    return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function padNumber(value, width) {
+    var out = String(value);
+    while (out.length < width) out = "0" + out;
+    return out;
+  }
+
+  function formatTimestamp(seconds, vtt) {
+    if (seconds < 0) throw new Error("timestamp seconds must not be negative");
+    var totalMs = pyRound(Number(seconds) * 1000);
+    var hours = Math.floor(totalMs / 3600000);
+    var rest = totalMs % 3600000;
+    var minutes = Math.floor(rest / 60000);
+    rest = rest % 60000;
+    var whole = Math.floor(rest / 1000);
+    var millis = rest % 1000;
+    return padNumber(hours, 2) + ":" + padNumber(minutes, 2) + ":" + padNumber(whole, 2) +
+      (vtt ? "." : ",") + padNumber(millis, 3);
+  }
+
+  function cueText(text, wrap) {
+    var raw = String(text === null || text === undefined ? "" : text)
+      .replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+    if (!raw) return "";
+    if (wrap) raw = wrapKoreanLines(raw, wrap);
+    return raw.split("\n").map(function (line) { return line.trim(); })
+      .filter(function (line) { return line.length > 0; }).join("\n");
+  }
+
+  function buildCues(scenes, opts) {
+    opts = opts || {};
+    var includeHidden = !!opts.includeHidden;
+    var wrap = opts.wrap === undefined || opts.wrap === null ? null : Number(opts.wrap);
+    var minDuration = opts.minDuration === undefined ? CONST.minSceneDuration : opts.minDuration;
+    var defaultDuration = opts.defaultDuration === undefined ? CONST.defaultSceneDuration : opts.defaultDuration;
+    var cues = [];
+    var clock = 0.0;
+    for (var i = 0; i < scenes.length; i++) {
+      var scene = scenes[i];
+      var value = scene.duration ? Number(scene.duration) : defaultDuration;
+      value = roundCaptions(value);
+      if (value < CONST.minSceneDuration) value = CONST.minSceneDuration;
+      var duration = Math.max(minDuration, value);
+      var start = roundCaptions(clock);
+      var end = roundCaptions(clock + duration);
+      clock = end;
+      if (!includeHidden && !scene.subtitle) continue;
+      var text = cueText(scene.text || "", wrap);
+      if (!text) continue;
+      cues.push({ index: cues.length + 1, start: start, end: end, text: text });
+    }
+    return cues;
+  }
+
+  function toSrt(cues) {
+    var blocks = [];
+    for (var i = 0; i < cues.length; i++) {
+      var cue = cues[i];
+      if (!cue.text.trim()) continue;
+      blocks.push((blocks.length + 1) + "\n" +
+        formatTimestamp(cue.start, false) + " --> " + formatTimestamp(cue.end, false) + "\n" +
+        cue.text + "\n");
+    }
+    if (!blocks.length) return "";
+    return blocks.join("\n");
+  }
+
+  function toWebVtt(cues) {
+    var blocks = [];
+    for (var i = 0; i < cues.length; i++) {
+      var cue = cues[i];
+      if (!cue.text.trim()) continue;
+      blocks.push(formatTimestamp(cue.start, true) + " --> " + formatTimestamp(cue.end, true) + "\n" +
+        escapeVttText(cue.text) + "\n");
+    }
+    return "WEBVTT\n\n" + blocks.join("\n");
+  }
+
+  function captionSlug(title) {
+    var base = title || "kr-shorts";
+    var cleaned = stripUnsupportedChars(String(base)).split(" ").join("_");
+    var out = "";
+    var chars = Array.from(cleaned);
+    for (var i = 0; i < chars.length; i++) {
+      if (/[\p{L}\p{N}_-]/u.test(chars[i])) out += chars[i];
+    }
+    return out || "kr-shorts";
+  }
+
+  function buildCaptions(raw, opts) {
+    opts = opts || {};
+    var wrap = opts.wrap === undefined || opts.wrap === null ? null : Number(opts.wrap);
+    if (wrap !== null && !(wrap > 0)) {
+      return { fatal: "wrap must be a positive number of characters", cues: [], srt: "", vtt: "" };
+    }
+    var validated = validateScript(raw);
+    if (!validated.ok) {
+      return { fatal: validated.message, cues: [], srt: "", vtt: "" };
+    }
+    var script = validated.script;
+    var cues = buildCues(script.scenes, {
+      wrap: wrap,
+      includeHidden: !!opts.includeHidden
+    });
+    return {
+      fatal: null,
+      title: script.title,
+      slug: captionSlug(script.title),
+      format: opts.format === "vtt" ? "vtt" : "srt",
+      cues: cues,
+      srt: toSrt(cues),
+      vtt: toWebVtt(cues)
+    };
   }
 
   function sequenceRatio(a, b) {
@@ -871,11 +1028,20 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
     var widthInput = document.getElementById("caption-width");
     var linesInput = document.getElementById("max-lines");
     var guideBtn = document.getElementById("toggle-guides");
+    var outEl = document.getElementById("caption-out");
+    var metaEl = document.getElementById("caption-meta");
+    var wrapInput = document.getElementById("wrap-cues");
+    var fmtButtons = document.querySelectorAll("[data-fmt]");
+    var copyBtn = document.getElementById("cap-copy");
+    var downloadBtn = document.getElementById("cap-download");
     var root = document.getElementById("demo");
     var posButtons = document.querySelectorAll("[data-pos]");
     var caseButtons = document.querySelectorAll("[data-case]");
     var overridePosition = "scene";
     var activeCase = null;
+    var captionFormat = "srt";
+    var caption = null;
+    var flashTimer = null;
 
     function setActiveCase(id) {
       activeCase = id;
@@ -979,6 +1145,88 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
       scenesEl.innerHTML = "";
     }
 
+    function captionText() {
+      if (!caption || caption.fatal) return "";
+      return captionFormat === "vtt" ? caption.vtt : caption.srt;
+    }
+
+    function showCaption(flash) {
+      if (!caption) return;
+      if (caption.fatal) {
+        metaEl.textContent = "자막 파일을 만들 수 없습니다: " + caption.fatal;
+        outEl.textContent = "";
+        return;
+      }
+      outEl.textContent = captionText();
+      var total = caption.cues.length ? caption.cues[caption.cues.length - 1].end : 0;
+      metaEl.innerHTML = "";
+      metaEl.appendChild(document.createTextNode(
+        "큐 " + caption.cues.length + "개 · " + total.toFixed(1) + "s · " +
+        caption.slug + "." + captionFormat +
+        " — 장면 duration 기준(내레이션 길이는 브라우저에서 재지 않습니다)."
+      ));
+      if (flash) {
+        var badge = document.createElement("span");
+        badge.className = "flash";
+        badge.textContent = " " + flash;
+        metaEl.appendChild(badge);
+        if (flashTimer) clearTimeout(flashTimer);
+        flashTimer = setTimeout(function () {
+          if (badge.parentNode) badge.parentNode.removeChild(badge);
+        }, 1400);
+      }
+    }
+
+    function setCaptionFormat(fmt) {
+      captionFormat = fmt === "vtt" ? "vtt" : "srt";
+      for (var i = 0; i < fmtButtons.length; i++) {
+        fmtButtons[i].className = "seg" +
+          (fmtButtons[i].getAttribute("data-fmt") === captionFormat ? " on" : "");
+      }
+      showCaption();
+    }
+
+    function fallbackCopy(text) {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      try { document.execCommand("copy"); } catch (err) { /* browser refused */ }
+      document.body.removeChild(area);
+    }
+
+    function copyCaption() {
+      var text = captionText();
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(
+          function () { showCaption("복사됨"); },
+          function () { fallbackCopy(text); showCaption("복사됨"); }
+        );
+      } else {
+        fallbackCopy(text);
+        showCaption("복사됨");
+      }
+    }
+
+    function downloadCaption() {
+      var text = captionText();
+      if (!text) return;
+      var blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      var objectUrl = URL.createObjectURL(blob);
+      var link = document.createElement("a");
+      link.href = objectUrl;
+      link.setAttribute("download", caption.slug + "." + captionFormat);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 1000);
+      showCaption("내려받음");
+    }
+
     function renderReport(report) {
       var cls, text, sub;
       if (report.errors) {
@@ -1021,13 +1269,27 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
       try {
         raw = JSON.parse(input.value);
       } catch (err) {
+        caption = { fatal: err.message, cues: [], srt: "", vtt: "" };
+        showCaption();
         renderFatal("JSON 파싱 오류: " + err.message);
         return;
       }
       var width = parseFloat(widthInput.value);
       var lines = parseInt(linesInput.value, 10);
-      if (!(width > 0)) { renderFatal("자막 폭은 1 이상이어야 합니다."); return; }
-      if (!(lines >= 1)) { renderFatal("최대 줄은 1 이상이어야 합니다."); return; }
+      if (!(width > 0)) {
+        caption = { fatal: "자막 폭은 1 이상이어야 합니다.", cues: [], srt: "", vtt: "" };
+        showCaption();
+        renderFatal("자막 폭은 1 이상이어야 합니다.");
+        return;
+      }
+      if (!(lines >= 1)) {
+        caption = { fatal: "최대 줄은 1 이상이어야 합니다.", cues: [], srt: "", vtt: "" };
+        showCaption();
+        renderFatal("최대 줄은 1 이상이어야 합니다.");
+        return;
+      }
+      caption = api.buildCaptions(raw, { wrap: wrapInput.checked ? width : null });
+      showCaption();
       var report = api.buildReport(raw, { captionWidth: width, maxCaptionLines: lines });
       if (report.fatal) { renderFatal(report.fatal); return; }
       renderReport(report);
@@ -1079,6 +1341,14 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
     });
     widthInput.addEventListener("change", run);
     linesInput.addEventListener("change", run);
+    if (wrapInput) wrapInput.addEventListener("change", run);
+    for (var fb = 0; fb < fmtButtons.length; fb++) {
+      (function (btn) {
+        btn.addEventListener("click", function () { setCaptionFormat(btn.getAttribute("data-fmt")); });
+      })(fmtButtons[fb]);
+    }
+    if (copyBtn) copyBtn.addEventListener("click", copyCaption);
+    if (downloadBtn) downloadBtn.addEventListener("click", downloadCaption);
     loadCase(activeCase || (DATA.cases.length ? DATA.cases[0].id : ""));
   }
 
@@ -1091,7 +1361,14 @@ mark { background: rgba(255, 107, 107, .3); color: #ffd9d9; border-radius: 3px; 
     wrapKoreanLines: wrapKoreanLines,
     getCloseMatches: getCloseMatches,
     validateScript: validateScript,
-    buildReport: buildReport
+    buildReport: buildReport,
+    escapeVttText: escapeVttText,
+    formatTimestamp: formatTimestamp,
+    buildCues: buildCues,
+    toSrt: toSrt,
+    toWebVtt: toWebVtt,
+    captionSlug: captionSlug,
+    buildCaptions: buildCaptions
   };
   if (typeof document !== "undefined") {
     var boot = function () { init(api); };

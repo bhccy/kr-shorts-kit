@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![첫선 제1회 출품작](https://cheotseon.com/assets/expo/badge-1st.svg?v=2)](https://cheotseon.com/?booth=entry-mxtqfa4y-3x0ga&utm_source=badge&utm_medium=embed)
 
-**대본 JSON 하나 붙여 넣으면 쇼츠로 만들기 전에 자막이 깨질 곳·가릴 곳을 먼저 잡아 주고, 그대로 영상·자막 파일까지 뽑아 주는 한국어 쇼츠 파이프라인** — 설치 없이 브라우저에서 [docs/index.html](docs/index.html)을 열어 대본을 붙여 넣고 자막 줄과 안전 영역을 바로 확인할 수 있습니다.
+**대본 JSON 하나 붙여 넣으면 쇼츠로 만들기 전에 자막이 깨질 곳·가릴 곳을 먼저 잡아 주고, 그대로 영상·자막 파일까지 뽑아 주는 한국어 쇼츠 파이프라인** — 설치 없이 브라우저에서 [docs/index.html](docs/index.html)을 열어 대본을 붙여 넣고 자막 줄과 안전 영역을 바로 확인하고, SRT/VTT 자막 파일로 바로 복사·다운로드할 수 있습니다.
 
 ![kr-shorts-kit 오프라인 데모 미리보기](docs/preview.png)
 
@@ -18,6 +18,7 @@
 | `다.` 한 글자만 다음 줄에 남음 | `wrap_korean_lines()` — 어절 단위 줄바꿈 + 외톨이 줄 재배치 |
 | 렌더를 끝내고 나서야 자막이 화면을 덮은 걸 발견 | `kr-shorts lint`·`kr-shorts report`가 렌더 전에 장면별로 미리 잡음 |
 | 영상과 자막 파일(SRT/VTT)의 타임라인이 어긋남 | `build --captions`가 방금 렌더한 클립 길이로 자막을 함께 저장 |
+| 브라우저에서 점검한 뒤 자막 파일은 따로 만들어야 함 | `docs/index.html`에서 점검한 대본을 SRT/VTT로 바로 복사·다운로드 |
 
 ```bash
 kr-shorts lint examples/sample_script.json --no-files   # 대본만 3초 만에 점검
@@ -54,14 +55,14 @@ kr-shorts build examples/sample_script.json -o out.mp4 --ratio 9:16 --bgm bgm.mp
 - **대본 하나로 영상 완성** — `script.json`의 장면마다 이미지·자막·배지·길이를 지정
 - **한국어 TTS** — `edge-tts` (`ko-KR-SunHiNeural` 기본, `--rate=-7%`로 차분하게), 재시도 포함
 - **자막 자동 생성** — Pillow로 투명 PNG 오버레이(스크림·외곽선·배지)를 만들어 ffmpeg로 합성. `subtitle_position`으로 자막을 위·가운데·아래에 둘 수 있고, 긴 배지 문구는 캔버스 안에 들어오게 자동으로 줄어듦
-- **자막 파일 내보내기** — 영상과 같은 타임라인의 SRT/VTT를 내보내 유튜브 자동 자막 대신 올리거나 CapCut·프리미어에서 다시 편집 (`build --captions`로 렌더와 동시에 뽑으면 큐 시간이 영상과 정확히 일치)
+- **자막 파일 내보내기** — 영상과 같은 타임라인의 SRT/VTT를 내보내 유튜브 자동 자막 대신 올리거나 CapCut·프리미어에서 다시 편집 (`build --captions`로 렌더와 동시에 뽑으면 큐 시간이 영상과 정확히 일치, WebVTT는 `&`·`<`·`>`를 이스케이프해 특수문자도 그대로 표시, `subtitles --json`으로 큐 목록을 기계용으로 출력)
 - **렌더 전 미리보기** — `kr-shorts preview`가 ffmpeg·TTS 없이 장면 이미지와 자막·배지를 Pillow만으로 합쳐 정지 화면(PNG/JPG)으로 저장
 - **렌더 전 점검** — `kr-shorts lint`가 이모지 때문에 사라질 글자, 겹친 장면 `id`, 화면을 덮는 자막, `duration`보다 길어 잘리는 내레이션, 오타 낸 키(`unknown-key`), ffmpeg가 읽지 못하는 내레이션 파일(`unreadable-narration`), 없는 파일을 미리 잡음
 - **점검 리포트** — `kr-shorts report`가 장면별 자막·배지·안전 영역을 담은 단일 HTML 리포트를 씀 (오프라인, 외부 요청 0건)
-- **브라우저 데모** — [docs/index.html](docs/index.html)을 열면 설치 없이 대본을 붙여 넣어 `lint` 점검과 자막 안전 영역 미리보기를 바로 해 볼 수 있음
+- **브라우저 데모** — [docs/index.html](docs/index.html)을 열면 설치 없이 대본을 붙여 넣어 `lint` 점검·자막 안전 영역 미리보기를 바로 해 보고, 같은 대본의 SRT/VTT 자막 파일을 복사하거나 내려받을 수 있음
 - **두 가지 프리셋** — 9:16 / 4:5, 어떤 비율의 이미지든 `scale`+`crop`으로 꽉 차게
 - **드라이런** — 네트워크·ffmpeg 없이 `--dry-run`으로 장면·길이·누락 파일만 확인
-- **오프라인 테스트 373개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
+- **오프라인 테스트 394개** — 네트워크 없이 `pytest` 한 번으로 확인 (`kr-shorts check-font`로 환경 점검)
 
 ## 설치
 
@@ -88,7 +89,7 @@ pip install -e ".[dev]"
 
 ```bash
 kr-shorts check-font
-# kr-shorts 0.7.0 (Python 3.12.4)
+# kr-shorts 0.8.0 (Python 3.12.4)
 # ffmpeg : /.../imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2
 # font   : /usr/share/fonts/truetype/nanum/NanumGothic.ttf
 # overlay: OK
@@ -304,12 +305,17 @@ report: output/report.html  (5 scenes, 0 error(s), 2 warning(s), 1 overflow(s))
   `unsupported-chars` · `clamped-duration` · `caption-overflow`
 - 장면별 9:16/4:5 프레임에 자막·배지·상단/하단 UI·프로필 그리드 3:4 안전 영역 미리보기,
   자막 위치(장면별/위/가운데/아래) 전환, 렌더 폭 기준 줄 수 표시
-- 줄바꿈(`wrap_korean_lines`)·이모지 필터·오타 키 제안을 Python 코드와 같은 규칙·같은 글자
-  폭으로 옮겨, 예시의 점검 결과가 `lint_script(check_files=False)`와
-  `collect_report(check_files=False)`에 일치합니다(`tests/test_docs.py`가 확인)
+- **자막 파일 내보내기** — 점검한 대본을 같은 화면에서 SRT/VTT로 만들어 미리 보기·복사·다운로드
+  (`자막 폭으로 줄바꿈`을 켜면 현재 자막 폭 기준으로 줄을 나눔, 파일명은 `<제목>.srt`/`.vtt`)
+- 줄바꿈(`wrap_korean_lines`)·이모지 필터·오타 키 제안·SRT/VTT 타임코드(`build_cues`·`to_srt`·
+  `to_webvtt`)를 Python 코드와 같은 규칙·같은 글자 폭으로 옮겨, 예시의 점검 결과와 자막 파일이
+  Python `lint_script(check_files=False)`·`collect_report(check_files=False)`·`kr-shorts subtitles`에
+  일치합니다(`tests/test_docs.py`가 확인)
 
 브라우저 데모는 파일 존재 확인(`missing-image` 등)과 ffmpeg 기반 내레이션 길이 측정을 하지
-않습니다. 전체 점검은 `kr-shorts lint`·`kr-shorts report`로 하세요.
+않습니다. 자막 파일의 큐 길이도 `kr-shorts subtitles`와 같은 규칙(장면 `duration` → 없으면 3초,
+0.6초 최소)으로 계산하므로 내레이션 길이로 맞추려면 `kr-shorts subtitles --audio-dir vo/`를
+쓰세요. 전체 점검은 `kr-shorts lint`·`kr-shorts report`로 하세요.
 
 ## 렌더 전 미리보기 — `kr-shorts preview`
 
@@ -359,6 +365,8 @@ preview: output/previews/산책_코스_02.png  (scene 2 (02), 1080x1920)
 kr-shorts subtitles examples/sample_script.json -o out/산책코스.srt
 kr-shorts subtitles examples/sample_script.json --format vtt --wrap 18
 kr-shorts subtitles examples/sample_script.json --audio-dir vo/ -q   # 내레이션 실제 길이로
+kr-shorts subtitles examples/sample_script.json -o out/captions/     # 폴더 → <제목>.srt
+kr-shorts subtitles examples/sample_script.json --json               # 큐 목록까지 JSON으로
 ```
 
 ```text
@@ -374,19 +382,25 @@ captions: out/산책코스.srt  (5 cues, 17.6s, srt)
 
 | 옵션 | 설명 |
 | --- | --- |
-| `-o, --output PATH` | 출력 파일 (기본: `output/<제목>.srt`) |
+| `-o, --output PATH` | 출력 `.srt`/`.vtt` 파일, 또는 폴더(기존 폴더이거나 `/`로 끝나면 `<폴더>/<제목>.<형식>`). 기본: `output/<제목>.srt` |
 | `--format {srt,vtt}` | 형식. 없으면 출력 확장자로 판단 (`.srt`/`.vtt`) |
 | `--audio-dir DIR` | 이미 만든 내레이션(`<장면 id>.mp3/.wav`) 길이로 큐 시간 계산 |
 | `--wrap N` | 큐 한 줄을 한글 N자 기준으로 줄바꿈 |
 | `--include-hidden` | `"subtitle": false` 장면도 자막에 포함 |
-| `-q, --quiet` | 결과 경로만 출력 |
+| `--json` | 출력 경로·형식·큐 목록(`index`·`start`·`end`·`text`)·길이·힌트(`guessed`, `missing_audio`)를 JSON으로 출력 |
+| `-q, --quiet` | 결과 경로만 출력 (`--json`이 있으면 JSON을 출력) |
 
 큐 하나가 장면 하나이고, 길이는 `kr-shorts build`와 같은 규칙을 씁니다: 장면 `duration` →
 없으면 내레이션 길이 + `tail_pad`(`--audio-dir`가 있을 때) → 그것도 없으면 3초.
 그래서 같은 대본으로 만든 영상과 자막 파일의 끝 시간이 일치합니다. `duration`도
 `--audio-dir`도 없는 장면은 3초로 계산되며, 실행할 때 어느 장면인지 힌트로 알려 줍니다.
 `"subtitle": false` 장면은 화면에도 자막이 없으므로 기본적으로 빠지지만 시간은 그대로
-비워 둬서 뒤 큐가 밀리지 않습니다.
+비워 둬서 뒤 큐가 밀리지 않습니다. 대본 문단 사이 빈 줄(`"첫 줄\n\n둘째 줄"`)은
+`--wrap` 여부와 상관없이 큐 안에서 접어 한 큐로 유지합니다(빈 줄은 SRT/VTT에서 큐 구분).
+
+`.vtt`는 WebVTT 규칙대로 큐 안의 `&`·`<`·`>`를 각각 `&amp;`·`&lt;`·`&gt;`로 이스케이프해
+`3<5 & A-->B` 같은 자막도 글자 그대로 표시됩니다(`-->`는 `--&gt;`). `.srt`는 글자를 그대로
+씁니다.
 
 ### 렌더와 동시에 뽑기 — `build --captions`
 
@@ -537,7 +551,7 @@ print(result.output, result.duration, result.width, result.height)
 ## 테스트
 
 ```bash
-pytest            # 373 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
+pytest            # 394 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg는 로컬 실행)
 ```
 
 - 저장소 루트의 `conftest.py`가 `src/`를 `sys.path` 앞에 두어, editable 설치가 없거나 다른 복사본이 설치돼 있어도 이 체크아웃의 코드로 테스트가 돕니다
@@ -546,7 +560,8 @@ pytest            # 373 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg
 - `build --captions`는 자막의 마지막 큐 끝 시간이 렌더된 mp4 길이와 같은지까지 검사합니다
 - `lint`는 ffmpeg 없이 도는 테스트로, 사라지는 문자·중복 `id`·짧은 `duration`·넘치는 자막·없는 파일·잘리는 내레이션·오타 키·읽지 못하는 내레이션을 각각 확인합니다
 - `report`는 장면 프레임·안전 영역·두 가지 자막 줄 수·이슈 분리·HTML 이스케이프·외부 요청 0건·CLI 출력과 종료 코드를 확인합니다
-- `docs/index.html`은 단일 파일·외부 요청 0건·개인정보 0건, 그리고 안에 넣은 상수와 예시 결과가 Python `lint`·`report`와 같은지 확인합니다(`tests/test_docs.py`)
+- `docs/index.html`은 단일 파일·외부 요청 0건·개인정보 0건, 그리고 안에 넣은 상수와 예시 결과가 Python `lint`·`report`·`subtitles`와 같은지 확인합니다(`tests/test_docs.py`)
+- `captions`는 WebVTT 이스케이프(`&`·`<`·`>`)·빈 문단 접기·`subtitles` 폴더 출력과 `--json` 큐 목록을 확인합니다
 - `preview`는 Pillow만으로 크롭·EXIF 회전·자막/배지 합성·`overlay` 합성·긴 배지 자동 맞춤·`--subtitle-position` 덮어쓰기·CLI 저장 경로까지 확인합니다
 - `edge-tts` 호출은 테스트에서 일어나지 않습니다 (네트워크 불필요)
 - CI 워크플로 파일은 저장소에 포함하지 않습니다. 커밋 전에 로컬에서 `pytest`를 돌려 주세요
@@ -556,7 +571,7 @@ pytest            # 373 tests, 네트워크 없이 동작 (TTS는 모킹, ffmpeg
 ```text
 kr-shorts-kit/
 ├── docs/
-│   ├── index.html    # 오프라인 단일 HTML 데모 (lint 점검 + 자막 안전 영역 미리보기)
+│   ├── index.html    # 오프라인 단일 HTML 데모 (lint 점검 + 자막 안전 영역 + SRT/VTT 내보내기)
 │   └── preview.png   # 데모 미리보기 (1200×800)
 ├── src/kr_shorts_kit/
 │   ├── subtitle.py   # 이모지 필터, 어절 줄바꿈, 오버레이 PNG (배지 자동 맞춤)
@@ -569,7 +584,7 @@ kr-shorts-kit/
 │   ├── script.py     # script.json 로딩/검증
 │   └── cli.py        # kr-shorts 명령 (`python -m kr_shorts_kit` 진입점 포함)
 ├── examples/         # sample_script.json + 이미지 넣는 곳
-└── tests/            # 373 pytest 케이스 (test_report.py, test_docs.py 포함)
+└── tests/            # 394 pytest 케이스 (test_report.py, test_docs.py 포함)
 ```
 
 ## 기여
@@ -612,7 +627,10 @@ fade in/out.
 access or ffmpeg. `kr-shorts subtitles script.json` exports SRT/WebVTT captions
 on the same timeline as the video, so the upload matches the burned subtitles;
 `kr-shorts build --captions out.srt` writes them in the same pass, taking cue
-lengths from the clips it just rendered (trimmed narration included).
+lengths from the clips it just rendered (trimmed narration included). WebVTT
+cue text is escaped (`&`, `<`, `>`) so special characters display literally,
+`-o FOLDER/` writes `<title>.<format>` inside a folder, and `--json` prints the
+cue list for scripts.
 `kr-shorts lint script.json` preflights the script without ffmpeg or network: it
 reports characters a Korean font cannot draw (emoji dropped from subtitles),
 duplicate scene ids, durations below the 0.6 s minimum, subtitles that wrap past
@@ -633,9 +651,10 @@ the overlay's real line width (about 12.8 Hangul characters on 9:16), badge,
 top/bottom UI strips and the 3:4 profile-grid safe area, plus the lint issues,
 Before → After text and two line counts (lint width vs render width).
 `docs/index.html` is an offline single-file browser demo of the same lint
-checks (paste a script or pick an example, switch subtitle position, see the
-safe zones) whose rules and constants match the Python code.
-Tests run offline: `pytest` (373 cases).
+checks and caption export (paste a script or pick an example, switch subtitle
+position, see the safe zones, then preview, copy or download the SRT/VTT) whose
+rules and constants match the Python code.
+Tests run offline: `pytest` (394 cases).
 Requires Python 3.10+ and a Korean font on the system
 (`apt-get install fonts-nanum`); ffmpeg ships with `imageio-ffmpeg`.
 

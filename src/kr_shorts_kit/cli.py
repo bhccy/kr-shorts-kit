@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import shutil
 import sys
 import tempfile
@@ -147,8 +148,11 @@ def build_parser() -> argparse.ArgumentParser:
     captions.add_argument(
         "-o",
         "--output",
-        type=Path,
-        help="output .srt/.vtt (default: output/<title>.srt)",
+        # str rather than Path: Path() drops a trailing slash, which is how a
+        # folder that does not exist yet is told apart from a file name.
+        type=str,
+        help="output .srt/.vtt file, or a folder (existing or ending in /) for "
+        "<title>.<format> (default: output/<title>.srt)",
     )
     captions.add_argument(
         "--format",
@@ -170,6 +174,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-hidden",
         action="store_true",
         help="also caption scenes marked 'subtitle': false",
+    )
+    captions.add_argument(
+        "--json",
+        action="store_true",
+        help="print the written path, format and cue list as JSON",
     )
     captions.add_argument("-q", "--quiet", action="store_true", help="only print the output path")
 
@@ -581,11 +590,22 @@ def _cmd_subtitles(args: argparse.Namespace) -> int:
         return 2
 
     fmt = args.format
+    raw_output = args.output
     if fmt is None:
-        fmt = (detect_cue_format(args.output) if args.output else None) or "srt"
-    output = args.output or Path("output") / f"{script.slug}.{fmt}"
-    if output.suffix.lower() != f".{fmt}":
-        output = output.with_suffix(f".{fmt}")
+        fmt = (detect_cue_format(raw_output) if raw_output else None) or "srt"
+    if raw_output is None:
+        output = Path("output") / f"{script.slug}.{fmt}"
+    else:
+        output_path = Path(raw_output)
+        if output_path.is_dir() or raw_output.endswith(("/", os.sep)):
+            # A folder (existing, or written with a trailing slash) gets
+            # <folder>/<title>.<format>, the same rule as build --captions. It
+            # used to become "folder.srt" next to the folder instead of inside it.
+            output = output_path / f"{script.slug}.{fmt}"
+        else:
+            output = output_path
+            if output.suffix.lower() != f".{fmt}":
+                output = output.with_suffix(f".{fmt}")
 
     scenes = [
         CaptionScene(
@@ -624,12 +644,11 @@ def _cmd_subtitles(args: argparse.Namespace) -> int:
         _eprint(f"[error] {exc}")
         return 4
 
-    if args.quiet:
+    if args.quiet and not args.json:
         print(path)
         return 0
 
     total = cues[-1].end
-    print(f"captions: {path}  ({len(cues)} cues, {total:.1f}s, {fmt})")
     guessed = [
         scene.label or f"scene {index}"
         for index, scene in enumerate(scenes, start=1)
@@ -638,6 +657,36 @@ def _cmd_subtitles(args: argparse.Namespace) -> int:
         and scene.audio is None
         and scene.text.strip()
     ]
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "path": str(path),
+                    "format": fmt,
+                    "title": script.title,
+                    "cue_count": len(cues),
+                    "duration": total,
+                    "wrap": args.wrap,
+                    "include_hidden": args.include_hidden,
+                    "cues": [
+                        {
+                            "index": cue.index,
+                            "start": cue.start,
+                            "end": cue.end,
+                            "text": cue.text,
+                        }
+                        for cue in cues
+                    ],
+                    "guessed": guessed,
+                    "missing_audio": missing_audio,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    print(f"captions: {path}  ({len(cues)} cues, {total:.1f}s, {fmt})")
     if guesses := len(guessed):
         _eprint(
             f"[hint] {guesses} scene(s) have no 'duration' and no narration audio "
